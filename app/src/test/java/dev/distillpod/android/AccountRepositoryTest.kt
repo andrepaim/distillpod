@@ -69,7 +69,7 @@ class AccountRepositoryTest {
         }
     }
 
-    private class Started(val repo: AccountRepository, val callback: okhttp3.HttpUrl)
+    private data class Started(val repo: AccountRepository, val callback: okhttp3.HttpUrl)
     private suspend fun start(context: Context, scope: CoroutineScope, server: MockWebServer, foreground: Boolean): Started {
         val repo = AccountRepository(context, scope, Store(null), Store(null), server.url("/"), { listOf("gpt-test") })
         repo.foreground(foreground)
@@ -87,6 +87,93 @@ class AccountRepositoryTest {
             try { java.net.Socket("127.0.0.1", url.port).close(); Thread.sleep(20) } catch (_: java.net.ConnectException) { return }
         }
         fail("The callback listener is still open")
+    }
+
+    @Test fun `return without a callback explains how to retry and still accepts a late redirect`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        MockWebServer().use { server ->
+            val (repo, callback) = start(context, scope, server, foreground = true)
+            try {
+                repo.browserOpened()
+                repo.foreground(false)
+                repo.foreground(true)
+                assertTrue(repo.state.value.message, repo.state.value.message.contains("Cancel sign-in"))
+                assertTrue(repo.state.value.busy)
+                repo.foreground(false)
+                assertEquals(200, browserGet(callback).first)
+                withTimeout(5_000) { repo.state.first { it.message.startsWith("Callback received") } }
+                assertEquals(0, server.requestCount)
+            } finally { repo.cancel(); scope.cancel() }
+        }
+    }
+
+    @Test fun `a refused foreground start closes the listener and allows a fresh sign-in`() = runBlocking {
+        val context = object : android.content.ContextWrapper(ApplicationProvider.getApplicationContext<Context>()) {
+            override fun startForegroundService(service: android.content.Intent): android.content.ComponentName {
+                throw IllegalStateException("background start denied")
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        MockWebServer().use { server ->
+            val started = start(context, scope, server, foreground = true)
+            val repo = started.repo
+            try {
+                repo.browserOpened()
+                assertFalse(repo.state.value.busy)
+                assertFalse(repo.state.value.connected)
+                assertTrue(repo.state.value.message, repo.state.value.message.contains("try again"))
+                assertPortClosed(started.callback)
+            } finally { repo.cancel(); scope.cancel() }
+        }
+    }
+
+    @Test fun `short service expiry frees the port but an old timeout cannot cancel a new attempt`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        MockWebServer().use { server ->
+            val (repo, callback) = start(context, scope, server, foreground = true)
+            try {
+                assertTrue(repo.browserOpened())
+                val id = requireNotNull(repo.browserWindow.value)
+                repo.endBrowserWindow(id)
+                assertFalse(repo.state.value.busy)
+                assertFalse(repo.state.value.retry)
+                assertTrue(repo.state.value.message.contains("try again"))
+                assertPortClosed(callback)
+                repo.connect()
+                withTimeout(5_000) { repo.browser.filterNotNull().first() }
+                assertTrue(repo.browserOpened())
+                repo.endBrowserWindow(id)
+                assertNotNull(repo.browserWindow.value)
+                assertTrue(repo.state.value.busy)
+                repo.cancel()
+                assertNull(repo.browserWindow.value)
+            } finally { repo.cancel(); scope.cancel() }
+        }
+    }
+
+    @Test fun `service timeout preserves an accepted callback until foreground exchange`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        MockWebServer().use { server ->
+            val (repo, callback) = start(context, scope, server, foreground = true)
+            try {
+                server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"invalid_grant"}"""))
+                assertTrue(repo.browserOpened())
+                val id = requireNotNull(repo.browserWindow.value)
+                repo.foreground(false)
+                assertEquals(200, browserGet(callback).first)
+                withTimeout(5_000) { repo.state.first { it.message.startsWith("Callback received") } }
+                repo.endBrowserWindow(id)
+                assertTrue(repo.state.value.busy)
+                assertEquals(0, server.requestCount)
+                repo.foreground(true)
+                val done = withTimeout(5_000) { repo.state.first { !it.busy } }
+                assertEquals("Sign-in expired. Start a fresh attempt.", done.message)
+                assertEquals(1, server.requestCount)
+            } finally { repo.cancel(); scope.cancel() }
+        }
     }
 
     @Test fun `the browser can request the callback again while the app waits to finish`() = runBlocking {

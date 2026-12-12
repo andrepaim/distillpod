@@ -39,8 +39,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 applicationContext.appGraph.account.browser.collect { url ->
-                    if (url != null) {
-                        applicationContext.appGraph.account.browserOpened()
+                    if (url != null && applicationContext.appGraph.account.browserOpened()) {
                         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                             .onFailure { applicationContext.appGraph.account.cancel() }
                     }

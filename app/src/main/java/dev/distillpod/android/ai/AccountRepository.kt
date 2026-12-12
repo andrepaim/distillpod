@@ -40,13 +40,45 @@ class AccountRepository internal constructor(
     private var operation: Job? = null
     private var server: LoopbackCallbackServer? = null
     private var pendingAttempt: OAuthAttempt? = null
-    private var pendingCallback: String? = null
+    @Volatile private var pendingCallback: String? = null
     private var pendingCreatedAt = 0L
     private val generation = AtomicLong()
 
+    // A service start or timeout may be delivered after a cancellation and a fresh attempt.
+    private val window = MutableStateFlow<Long?>(null)
+    internal val browserWindow = window.asStateFlow()
+
     init { operation = scope.launch(Dispatchers.IO) { restorePending() } }
-    fun foreground(value: Boolean) { foreground.value = value }
-    fun browserOpened() { browser.value = null }
+
+    fun foreground(value: Boolean) {
+        foreground.value = value
+        if (value) mutable.update {
+            if (window.value != null && pendingCallback == null)
+                it.copy(message = "No sign-in response yet. Finish in the browser or tap Cancel sign-in and try again.")
+            else it
+        }
+    }
+
+    /** Called from the resumed Activity, before it hands control to the browser. */
+    fun browserOpened(): Boolean {
+        if (browser.value == null) return false
+        browser.value = null
+        val id = generation.get()
+        window.value = id
+        return try {
+            check(context.startForegroundService(SignInService.intent(context, id)) != null)
+            true
+        } catch (_: RuntimeException) {
+            endBrowserWindow(id)
+            false
+        }
+    }
+
+    internal fun endBrowserWindow(id: Long) {
+        if (!window.compareAndSet(id, null) || generation.get() != id || pendingCallback != null) return
+        cancel()
+        mutable.update { it.copy(message = "The browser didn’t finish signing in. Please try again.") }
+    }
 
     fun connect() {
         if (mutable.value.busy) return
@@ -87,6 +119,7 @@ class AccountRepository internal constructor(
 
     fun cancel() {
         val epoch = generation.incrementAndGet()
+        window.value = null
         server?.close(); operation?.cancel(); browser.value = null
         pendingAttempt = null; pendingCallback = null
         scope.launch(Dispatchers.IO) { if (generation.get() == epoch) { pendingVault.write(null); session.clearPendingConnection() } }
@@ -132,6 +165,7 @@ class AccountRepository internal constructor(
     private suspend fun finish(attempt: OAuthAttempt, callback: String) {
         mutable.update { it.copy(message = "Callback received. Return to DistillPod to finish connecting.") }
         foreground.first { it }
+        window.value = null
         val job = currentCoroutineContext().job
         markExchanging()
         session.exchange(attempt, callback) { job.isActive }
@@ -147,6 +181,7 @@ class AccountRepository internal constructor(
 
     private fun fail(error: Exception) {
         if (error is CancellationException || error is java.net.SocketException && operation?.isCancelled == true) return
+        window.value = null
         val retry = session.canRetryConnection()
         if (!retry) { pendingVault.write(null); pendingAttempt = null; pendingCallback = null }
         mutable.update { it.copy(busy = false, retry = retry, message = when {

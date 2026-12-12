@@ -22,7 +22,9 @@ Moving to another phone? Choose **Bring back my library**. **Sync & backups** op
 
 Start in **Settings → ChatGPT → Continue with ChatGPT**. The connection powers DistillPod's quotes and insights, episode summaries and chapters, episode chat, saved-idea explanations and interest-based podcast suggestions. Account/model eligibility and plan limits apply; requests use your ChatGPT plan allowance.
 
-Complete browser sign-in and return to DistillPod for its final connection result. A provider email alone does not establish that the app finished connecting. A retry can use more allowance. Playback, local transcription and source-moment capture also work without the connection.
+Complete browser sign-in within 2½ minutes. DistillPod runs a short foreground service while it waits for the browser and may show a **Connecting to ChatGPT** notification. When the browser says **Connection received**, return to DistillPod right away and check for **Connected**. A provider email alone does not establish that the app finished connecting.
+
+If the browser stalls, return to **Settings → ChatGPT**. If the app is still waiting, choose **Cancel sign-in**, then start again. Once the wait expires, start a fresh attempt directly. A retry can use more allowance. Playback, local transcription and source-moment capture also work without the connection.
 
 Once connected, **Settings → ChatGPT** lists the models your account offers; the selected one is what AI requests use. Your choice syncs with your other devices and backups. If the saved model isn't offered here (it was retired, your plan changed, or it came from another device), AI keeps working with the first available model, and Settings names the unavailable model and the one in use. Pick a model to change it; DistillPod doesn't replace your saved choice on its own.
 
