@@ -30,4 +30,38 @@ class ResponseStreamTest {
             assertThrows(IllegalStateException::class.java) { parser.result() }
         }
     }
+    @Test fun `web citations can arrive separately from output and completion`() {
+        val stream = ResponseStream(web = true)
+        stream.accept("""{"type":"response.output_item.done","output_index":0,"item":{"type":"web_search_call","status":"completed"}}""")
+        stream.accept("""{"type":"response.output_text.annotation.added","output_index":1,"content_index":0,"annotation_index":0,
+            "annotation":{"type":"url_citation","start_index":7,"end_index":10,"url":"https://study.test/a"}}""")
+        stream.accept("""{"type":"response.output_item.done","output_index":1,"item":{"type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":"Facts. [1]","annotations":[]}]}}""")
+        assertThrows(IllegalStateException::class.java) { stream.webAnswer() }
+        stream.accept("""{"type":"response.completed","response":{"status":"completed","output":[]}}""")
+        assertEquals("Facts. [study.test]", stream.webAnswer().text)
+    }
+
+    @Test fun `markdown requires corroboration by a completed search action`() {
+        fun answer(consulted: String): WebAnswer {
+            val stream = ResponseStream(web = true)
+            stream.accept("""{"type":"response.completed","response":{"status":"completed","output":[
+                {"type":"web_search_call","status":"completed","action":{"sources":[{"url":"$consulted"}]}},
+                {"type":"message","role":"assistant","content":[{"type":"output_text","annotations":[],
+                    "text":"See [report](https://study.test/a)."}]}]}}""")
+            return stream.webAnswer()
+        }
+        assertEquals("See [study.test].", answer("https://study.test/a").text)
+        assertThrows(IllegalArgumentException::class.java) { answer("https://study.test/b") }
+    }
+
+    @Test fun `two citations on the same sentence retain the claim and both links`() {
+        val stream = ResponseStream(web = true)
+        stream.accept("""{"type":"response.completed","response":{"status":"completed","output":[
+            {"type":"web_search_call","status":"completed"},
+            {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Claim one. More details.",
+                "annotations":[{"type":"url_citation","start_index":0,"end_index":10,"url":"https://one.test/a"},
+                    {"type":"url_citation","start_index":0,"end_index":10,"url":"https://two.test/b"}]}]}]}}""")
+        assertEquals("Claim one. [one.test] [two.test] More details.", stream.webAnswer().text)
+    }
 }

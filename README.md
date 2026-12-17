@@ -23,12 +23,12 @@ A one-minute tour: save a moment with one tap, read the takeaway ChatGPT wrote, 
 
 - **Takeaways from one tap.** Save the last 60 seconds from the player, a headphone gesture, Android Auto or the home-screen widget. The takeaway appears in **Saved** with the passage and its audio position. [Contextual distills →](docs/android/contextual-distills.md)
 - **Summary and chapters.** Get an overview of the whole episode with timestamped chapters you can jump to.
-- **Ask the episode.** Type a question in episode chat. Answers list **Source** timestamps; tap one to hear the passage.
+- **Ask the episode.** Ask what a speaker said or check a claim. **From the episode** has timestamps you can tap to replay the passage. When a question needs outside information, ChatGPT can search and show **From the web** with links to its sources.
 - **Explain a saved idea.** **Explain this idea** gives an explanation, a practical reflection and questions to look into. It uses the saved transcript and does not search the web.
 - **Share cards.** Turn a saved moment into a card image and a short caption. ChatGPT writes the words; the card is drawn on your phone in three styles (Quote, Big idea, Takeaways). [Share cards →](docs/android/social-share-cards.md)
 - **Podcast suggestions.** Describe your interests and ChatGPT suggests searches. DistillPod checks the podcast feeds it finds before showing them.
 
-Each result is a request on your ChatGPT plan. A takeaway needs the transcript for that part of the episode; the summary and episode chat need the complete transcript.
+AI requests use your ChatGPT allowance. Web research uses an additional request and depends on account and model access. A takeaway needs the transcript for that part of the episode; the summary and episode chat need the complete transcript.
 
 ## How it works
 

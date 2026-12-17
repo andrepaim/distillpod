@@ -16,7 +16,13 @@ import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import dev.distillpod.android.WebAnswer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.distillpod.android.data.*
 import org.json.JSONArray
@@ -61,10 +67,10 @@ private fun objects(json: String): List<JSONObject> = runCatching { val a = JSON
     EpisodeToolRow("Summary & chapters", summaryStatus, Icons.Default.AutoAwesome, { vm.open("analysis:${ep.id}") }, enabled = ready,
         trailing = { IconButton(onClick = { info = true }) { Icon(Icons.Outlined.Info, "About Summary & chapters") } })
     EpisodeToolDivider()
-    EpisodeToolRow("Ask this episode", if (ready) "Questions use transcript excerpts" else "Needs a complete transcript", Icons.Default.QuestionAnswer,
+    EpisodeToolRow("Ask this episode", if (ready) "Transcript excerpts and web search" else "Needs a complete transcript", Icons.Default.QuestionAnswer,
         { vm.open("chat:${ep.id}") }, enabled = ready)
     if (info) LearnMoreSheet("Summary & chapters", listOf(ANALYSIS_DISCLOSURE,
-        "Ask this episode sends your question and selected transcript excerpts to ChatGPT. Audio stays on your phone.")) { info = false }
+        "Ask this episode sends your question, recent messages and transcript excerpts to ChatGPT. It may search the web for context. Audio stays on your phone.")) { info = false }
 }
 
 @Composable fun AnalysisPage(vm: AppViewModel, ep: EpisodeEntity?) {
@@ -133,24 +139,24 @@ private fun objects(json: String): List<JSONObject> = runCatching { val a = JSON
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) list.animateScrollToItem(messages.size) }
     Column(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { Text(ep.title, style = MaterialTheme.typography.titleMedium); Text("Answers use selected transcript excerpts. Sources may omit relevant details; replay them to verify. Questions and excerpts are sent to ChatGPT.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text(ep.title, style = MaterialTheme.typography.titleMedium); Text("ChatGPT receives your question, recent messages and transcript excerpts. It may also search the web. Tap a timestamp to replay the episode or a web citation to open its source.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (!ready) item { TranscriptTools(vm, ep) }
             items(messages, key = { it.id }) { message ->
                 val current = message.revision == transcript?.revision && message.fingerprint == ep.mediaFingerprint
                 Card(colors = CardDefaults.cardColors(containerColor = if (message.role == "user") MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(if (message.role == "user") "You" else if (message.state == "succeeded") "Episode reply" else "Incomplete reply", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
-                        if (message.text.isNotBlank()) SelectionContainer { Text(message.text) }
+                        if (message.role == "user") {
+                            ReplyHeading("You")
+                            SelectionContainer { Text(message.text) }
+                        } else {
+                            EpisodeReply(message, current, { at -> vm.play(ep.id, at); vm.open("player") }, vm::openLink)
+                        }
                         if (message.state in listOf("queued", "running")) {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
                             TextButton(onClick = { vm.pauseReply(message.id) }) { Text("Stop reply") }
                         }
-                        if (message.role == "assistant" && message.state == "succeeded" && current) {
-                            val sources = runCatching { val a = JSONArray(message.sourcesJson); (0 until a.length()).map { a.getLong(it) }.distinct() }.getOrDefault(emptyList())
-                            sources.forEach { at -> TextButton(onClick = { vm.play(ep.id, at); vm.open("player") }) { Text("Source · ${timestamp(at)}") } }
-                        }
-                        if (message.role == "assistant" && message.state == "succeeded" && message.text.isNotBlank()) ReportResultButton({ chatReport(message) })
-                        if (!current) Text("This message used an older transcript. Source links are disabled.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                        if (message.role == "assistant" && (message.state == "succeeded" || message.model != null) && message.text.isNotBlank()) ReportResultButton({ chatReport(message) })
+                        if (!current) Text("This message used an older transcript. Episode timestamps are disabled.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
                         message.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                         if (message.role == "assistant" && message.state !in listOf("queued", "running", "succeeded")) TextButton(onClick = { vm.retryReply(message.id) }, enabled = ready && account.connected && !running) { Text("Retry reply") }
                     }
@@ -162,5 +168,36 @@ private fun objects(json: String): List<JSONObject> = runCatching { val a = JSON
             OutlinedTextField(draft, vm::chatDraft, label = { Text("Ask about this episode") }, modifier = Modifier.fillMaxWidth(), maxLines = 4, enabled = ready)
             Button(onClick = { vm.ask(ep.id) }, modifier = Modifier.fillMaxWidth(), enabled = ready && account.connected && !running && draft.trim().length >= 2 && "ask:${ep.id}" !in busy) { Text("Send question") }
         }
+    }
+}
+
+@Composable private fun ReplyHeading(label: String) {
+    Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
+}
+
+@Composable internal fun EpisodeReply(message: MessageEntity, current: Boolean, onPlay: (Long) -> Unit, onLink: (String) -> Unit) {
+    val sources = remember(message.sourcesJson) { runCatching { JSONArray(message.sourcesJson) }.getOrDefault(JSONArray()) }
+    val web = remember(message) {
+        sources.optJSONObject(sources.length() - 1)?.let { runCatching { WebAnswer.read(message.text, it) }.getOrNull() }
+    }
+    val episode = if (web == null) message.text else message.text.dropLast(WebAnswer.SEPARATOR.length + web.text.length)
+    ReplyHeading(if (message.state == "succeeded" || message.model != null) "From the episode" else "Incomplete reply")
+    if (episode.isNotBlank()) SelectionContainer { Text(episode) }
+    if (current) {
+        val times = (0 until sources.length()).map { sources.optLong(it, -1L) }.filter { it >= 0 }.distinct()
+        times.forEach { at -> TextButton(onClick = { onPlay(at) }) { Text("Source · ${timestamp(at)}") } }
+    }
+    if (message.state == "running" && message.model != null) Text("Searching the web…", style = MaterialTheme.typography.bodySmall)
+    if (web != null) {
+        HorizontalDivider()
+        ReplyHeading("From the web")
+        val style = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
+        val annotated = buildAnnotatedString {
+            append(web.text)
+            web.links.forEach { link ->
+                addLink(LinkAnnotation.Url(link.url, style) { onLink(link.url) }, link.start, link.start + link.label.length)
+            }
+        }
+        SelectionContainer { Text(annotated) }
     }
 }

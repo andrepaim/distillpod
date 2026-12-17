@@ -60,7 +60,9 @@ Audio and model downloads default to Wi-Fi/unmetered networks. In **Settings →
 
 ## Understand an episode
 
-Once the complete transcript is ready, open **Summary & chapters** to generate an overview and jump to chapter timestamps, or open episode chat to ask questions about what was said. Answers use transcript excerpts and source references; replay the relevant audio to check the context. Generation keeps going when you leave the screen or the app, and shows a **Generating summary & chapters** notification with **Pause**. Completed parts are saved: if Android interrupts the work, it continues from them on its own. After **Pause**, or if Android closed DistillPod during generation, use **Resume analysis**.
+Once the complete transcript is ready, open **Summary & chapters** to generate an overview and jump to chapter timestamps, or open **Ask this episode**. Ask “What did the speaker say about sleep?” and tap a **Source** timestamp under **From the episode** to hear the passage. For “Does recent research support that claim?”, ChatGPT can run a separate search and show **From the web** with links beside the findings. Search uses an extra ChatGPT request and depends on the model and account. If search fails, you can still read the episode answer and use **Retry reply** to try the question again.
+
+For summaries and chapters, generation continues when you leave the screen or the app. The **Generating summary & chapters** notification includes **Pause**. Completed parts are saved: if Android interrupts the work, it continues from them on its own. After **Pause**, or if Android closed DistillPod during generation, use **Resume analysis**.
 
 ## Ask while listening
 
