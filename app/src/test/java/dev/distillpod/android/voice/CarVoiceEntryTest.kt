@@ -5,6 +5,8 @@ import android.content.pm.PackageInfo
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
 import androidx.car.app.HostInfo
+import androidx.car.app.media.model.MediaPlaybackTemplate
+import androidx.car.app.model.MessageTemplate
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,10 +42,22 @@ class CarVoiceEntryTest {
         assertFalse(validator.isValidHost(HostInfo(androidAuto, otherUid)))
     }
 
+    @Test fun `no episode selected offers Library without starting the native player`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        var opened = false
+        val template = carPlaybackTemplate(context, false, {}, { opened = true })
+        assertTrue(template is MessageTemplate)
+        assertFalse((template as MessageTemplate).isLoading)
+        val library = template.header!!.endHeaderActions.single { it.title.toString() == "Library" }
+        library.onClickDelegate!!.sendClick(object : androidx.car.app.OnDoneCallback {})
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(opened)
+    }
+
     @Test fun `templated player exposes Ask in its header`() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         var asked = false
-        val template = carPlaybackTemplate(context, { asked = true }, {})
+        val template = carPlaybackTemplate(context, true, { asked = true }, {}) as MediaPlaybackTemplate
         val ask = template.header!!.endHeaderActions.single { it.title.toString() == "Ask" }
         assertNotNull(ask.icon)
         ask.onClickDelegate!!.sendClick(object : androidx.car.app.OnDoneCallback {})
@@ -52,7 +66,7 @@ class CarVoiceEntryTest {
     }
     @Test fun `templated player retains access to podcast library`() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
-        val template = carPlaybackTemplate(context, {}, {})
+        val template = carPlaybackTemplate(context, true, {}, {}) as MediaPlaybackTemplate
         assertTrue(template.header!!.endHeaderActions.any { it.title.toString() == "Library" })
     }
     @Test fun `unbound host cannot silently fall back to phone microphone`() {
