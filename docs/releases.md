@@ -6,7 +6,7 @@ The Google Play build of a release tag is a separate, manually started path that
 
 ## Release policy
 
-Merge validated changes into `main` frequently; publish an APK when there is a useful build to install or distribute. One release may contain one feature or several. Merging or pushing to `main` does not trigger publication: Android CI runs on pull requests and main pushes, while Publish APK runs on version-tag pushes.
+Merge validated changes into `main` frequently; publish an APK when there is a useful build to install or distribute. One release may contain one feature or several. Merging or pushing to `main` does not trigger publication: Android CI runs on pull requests and main pushes, while Publish APK runs on version-tag pushes except for Play-only tags matching `v*-play.*`.
 
 One designated release owner coordinates the entire checklist below, including version fields, release notes, tags, and publication. Other sessions can continue feature work in separate worktrees. An explicit request to publish an APK authorizes completion through publication and verification; it does not require another routine confirmation. A request to finish or merge a feature alone does not authorize publication. See [agent instructions](../AGENTS.md).
 
@@ -188,6 +188,8 @@ These are owner tasks; the workflow fails at its first job until they are done. 
 `FIREBASE_CONFIG_JSON` and `SENTRY_DSN` are the repository secrets Publish APK already uses; nothing new is needed for them.
 
 ### Build a bundle for a tag
+
+For a **Google Play only** release, use a version such as `0.39.2-play.1` and its matching tag `v0.39.2-play.1`. Follow the shared release checklist through the validation of the exact main commit and the annotated tag push. Verify that the tagged Publish APK workflow excludes `v*-play.*` before pushing. These tags reserve a version code and skip GitHub APK publication. Use the Play upload key checks, bundle verification and Play Console submission below for this channel. Ordinary alpha tags continue to publish the GitHub prerelease.
 
 After the tag exists (step 5 of the [publishing checklist](#5-tag-and-publish)), start the workflow from that tag. It does not depend on Publish APK and can run before, after or without it.
 

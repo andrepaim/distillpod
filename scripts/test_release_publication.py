@@ -1,3 +1,5 @@
+import ast
+import fnmatch
 import json
 import os
 import subprocess
@@ -126,6 +128,21 @@ class CommandLineTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_play_only_tags_do_not_trigger_apk_publication(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        patterns = ast.literal_eval(workflow.split("    tags: ", 1)[1].splitlines()[0])
+
+        def publishes(tag):
+            # These simple tag globs use GitHub's last matching pattern.
+            matches = [not pattern.startswith("!") for pattern in patterns
+                       if fnmatch.fnmatchcase(tag, pattern.removeprefix("!"))]
+            return bool(matches) and matches[-1]
+
+        self.assertFalse(publishes("v1.2.0-play.1"))
+        self.assertTrue(publishes(TAG))
+        self.assertTrue(publishes("v1.2.0"))
+        self.assertFalse(publishes("other"))
+
     def test_publish_step_creates_or_resumes_with_one_asset_list(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         step = workflow.split("- name: Publish prerelease with verified assets", 1)[1]

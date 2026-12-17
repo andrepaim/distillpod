@@ -2,7 +2,8 @@ name: Publish APK
 
 on:
   push:
-    tags: ['v*']
+    # Play-only tags still run the manually dispatched Play bundle workflow.
+    tags: ['v*', '!v*-play.*']
 
 permissions:
   contents: read

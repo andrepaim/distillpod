@@ -3,6 +3,7 @@ package dev.distillpod.android
 import android.content.Context
 import android.content.ComponentName
 import android.os.Looper
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,7 @@ import dev.distillpod.android.features.AppViewModel
 import dev.distillpod.android.work.LibraryWorker
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +33,10 @@ class DownloadNetworkPolicyTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private val manager get() = WorkManager.getInstance(context)
 
+    private val settingsWriter = SupervisorJob()
+
+    @After fun closeSettings() = runBlocking { settingsWriter.cancelAndJoin() }
+
     private suspend fun fixture(transcriptFactory: ((Context, WorkerParameters) -> ListenableWorker)? = null, block: suspend (AppGraph, AppViewModel) -> Unit) {
         val heldWorkers = java.util.Collections.synchronizedList(mutableListOf<HoldingWorker>())
         WorkManagerTestInitHelper.initializeTestWorkManager(context, Configuration.Builder()
@@ -45,6 +51,12 @@ class DownloadNetworkPolicyTest {
         // Match the existing isolated-graph fixtures: DEFAULT-start jobs never begin.
         val inactive = SupervisorJob().apply { cancel() }
         val graph = AppGraph(context, CoroutineScope(inactive + Dispatchers.Main.immediate))
+        // The application DataStore delegate is process-wide. Isolate policy writes
+        // with a real file and writer per test before binding the graph to AppJobs.
+        val settings = PreferenceDataStoreFactory.create(scope = CoroutineScope(settingsWriter + Dispatchers.IO)) {
+            File(context.filesDir, "policy-${java.util.UUID.randomUUID()}.preferences_pb")
+        }
+        org.robolectric.util.ReflectionHelpers.setField(graph, "settings", AppSettings(context, settings, graph.db))
         assertTrue(inactive.isCompleted)
         assertFalse(graph.ready.isCompleted)
         // AppJobs resolves context.appGraph internally: bind the same isolated graph there.
@@ -254,6 +266,16 @@ class DownloadNetworkPolicyTest {
         }
     }
 
+    @Test fun `policy fixture does not share charging changes with process settings`() = runBlocking {
+        fixture { graph, _ ->
+            val process = AppSettings(context)
+            val original = process.flow.first().chargingOnly
+            graph.settings.flag("charging", !original)
+            assertEquals(!original, graph.settings.flow.first().chargingOnly)
+            assertEquals(original, process.flow.first().chargingOnly)
+        }
+    }
+
     @Test fun `legacy requests migrate once without losing checkpoints or reviving old revisions`() = runBlocking {
         fixture { graph, vm ->
             val dao = graph.db.library()
@@ -263,6 +285,7 @@ class DownloadNetworkPolicyTest {
             dao.putCoverage(CoverageEntity(ep.id, "current", 0, 120000))
             dao.putSegments(listOf(SegmentEntity(ep.id, "current", 0, 1000, "Saved text", 0)))
             graph.settings.flag("charging", true)
+            assertTrue("charging enabled before migration", graph.settings.flow.first().chargingOnly)
             val legacy = listOf("current", "superseded").map { revision ->
                 OneTimeWorkRequestBuilder<TranscriptWorker>()
                     .setInputData(workDataOf("episode" to ep.id, "revision" to revision))
