@@ -34,7 +34,7 @@ The enabled preview declares the templated media category and Car API 8. It pres
 
 Test microphone records approximately three seconds and plays the recording back. This tests microphone/speaker routing without an API request or saved recording. Real Ask streams the question and selected transcript text directly to OpenAI. No voice application server is involved.
 
-Use Desktop Head Unit and a parked physical car to check the car screen, actual microphone source, USB/wireless modes, locked phone, permission rejection, cancellation, calls, navigation, disconnect and repeated sessions. A phone build or unit test cannot establish car compatibility. Host validation allows test hosts only in debuggable builds; release builds require privileged trusted hosts.
+Use Desktop Head Unit and a parked physical car to check the car screen, actual microphone source, USB/wireless modes, locked phone, permission rejection, cancellation, calls, navigation, disconnect and repeated sessions. A phone build or unit test cannot establish car compatibility. Debuggable builds allow test hosts. Release builds use the [AndroidX host validator](https://developer.android.com/reference/androidx/car/app/CarAppService#createHostValidator()) with its package and signing certificate allowlist so Android Auto can connect even without the privileged template renderer permission.
 
 ## Playback and resource ownership
 

@@ -1,13 +1,45 @@
 package dev.distillpod.android.voice
 
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.Signature
+import android.content.pm.SigningInfo
+import androidx.car.app.HostInfo
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
 @androidx.annotation.OptIn(androidx.car.app.annotations.ExperimentalCarApi::class)
 @RunWith(RobolectricTestRunner::class)
 class CarVoiceEntryTest {
+    @Test fun `release validator trusts the Android Auto signing certificate and rejects an impostor`() {
+        val service = Robolectric.buildService(VoiceCarService::class.java).create().get()
+        val info = service.applicationInfo
+        val flags = info.flags
+        val validator = try {
+            info.flags = flags and ApplicationInfo.FLAG_DEBUGGABLE.inv()
+            service.createHostValidator()
+        } finally {
+            info.flags = flags
+        }
+        val androidAuto = "com.google.android.projection.gearhead"
+        val signingDigest = "fdb00c43dbde8b51cb312aa81d3b5fa17713adb94b28f598d77f8eb89daceedf"
+        assertTrue(signingDigest in validator.allowedHosts[androidAuto].orEmpty())
+
+        val otherUid = android.os.Process.myUid() + 1
+        shadowOf(service.packageManager).installPackage(PackageInfo().apply {
+            packageName = androidAuto
+            applicationInfo = ApplicationInfo().apply { uid = otherUid }
+            signingInfo = SigningInfo().also {
+                shadowOf(it).setSignatures(arrayOf(Signature("untrusted".toByteArray())))
+            }
+        })
+        assertFalse(validator.isValidHost(HostInfo(androidAuto, otherUid)))
+    }
+
     @Test fun `templated player exposes Ask in its header`() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         var asked = false

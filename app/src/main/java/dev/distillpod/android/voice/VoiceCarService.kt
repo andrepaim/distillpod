@@ -16,8 +16,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 class VoiceCarService : CarAppService() {
-    override fun createHostValidator(): HostValidator = if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
-        HostValidator.ALLOW_ALL_HOSTS_VALIDATOR else HostValidator.Builder(this).build()
+    override fun createHostValidator(): HostValidator {
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            return HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+        }
+        // Android Auto can lack the privileged template renderer permission.
+        return HostValidator.Builder(this)
+            .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample)
+            .build()
+    }
+
     override fun onCreateSession(): Session = object : Session() {
         private var binding: AutoCloseable? = null
         init {
