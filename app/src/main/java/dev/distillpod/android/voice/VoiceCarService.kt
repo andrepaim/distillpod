@@ -16,8 +16,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 class VoiceCarService : CarAppService() {
-    override fun createHostValidator(): HostValidator = if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
-        HostValidator.ALLOW_ALL_HOSTS_VALIDATOR else HostValidator.Builder(this).build()
+    override fun createHostValidator(): HostValidator {
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            return HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+        }
+        // Android Auto can lack the privileged template renderer permission.
+        return HostValidator.Builder(this)
+            .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample)
+            .build()
+    }
+
     override fun onCreateSession(): Session = object : Session() {
         private var binding: AutoCloseable? = null
         init {
@@ -44,7 +52,7 @@ class VoiceCarService : CarAppService() {
 /** Register Media3's token before asking the host to render its native player. */
 @androidx.annotation.OptIn(androidx.car.app.annotations.ExperimentalCarApi::class)
 class CarPlaybackScreen(context: CarContext, private val initialAsk: Boolean = false) : Screen(context) {
-    private var ready = false
+    private var hasEpisode: Boolean? = null
     private var failure: String? = null
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -53,31 +61,43 @@ class CarPlaybackScreen(context: CarContext, private val initialAsk: Boolean = f
                     try {
                         val token = carContext.appGraph.playback.carPlaybackToken()
                         carContext.getCarService(androidx.car.app.media.MediaPlaybackManager::class.java).registerMediaPlaybackToken(token)
-                        ready = true; invalidate()
                         if (initialAsk) screenManager.push(VoiceCarScreen(carContext, autoAsk = true))
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { failure = "The car player could not connect. Reopen DistillPod."; invalidate() }
+                    catch (_: Exception) {
+                        failure = "The car player could not connect. Reopen DistillPod."
+                        invalidate()
+                        return@launch
+                    }
+                    // Only switch templates when an episode becomes available or the queue is cleared.
+                    carContext.appGraph.playback.state.map { it.episodeId != null }.distinctUntilChanged().collect {
+                        hasEpisode = it
+                        invalidate()
+                    }
                 }
             }
         })
     }
     override fun onGetTemplate(): Template {
-        if (!ready) return MessageTemplate.Builder(failure ?: "Connecting player…").setLoading(failure == null)
+        val selected = hasEpisode ?: return MessageTemplate.Builder(failure ?: "Connecting player…").setLoading(failure == null)
             .setTitle("DistillPod").setHeaderAction(Action.APP_ICON).build()
-        return carPlaybackTemplate(carContext,
+        return carPlaybackTemplate(carContext, selected,
             { screenManager.push(VoiceCarScreen(carContext, autoAsk = true)) },
             { screenManager.push(CarVoiceLibraryScreen(carContext)) })
     }
 }
 
 @androidx.annotation.OptIn(androidx.car.app.annotations.ExperimentalCarApi::class)
-internal fun carPlaybackTemplate(context: android.content.Context, onAsk: () -> Unit, onBrowse: () -> Unit): androidx.car.app.media.model.MediaPlaybackTemplate {
+internal fun carPlaybackTemplate(context: android.content.Context, hasEpisode: Boolean, onAsk: () -> Unit, onBrowse: () -> Unit): Template {
     val ask = Action.Builder().setTitle("Ask").setIcon(CarIcon.Builder(androidx.core.graphics.drawable.IconCompat.createWithResource(context, R.drawable.ic_media_ask)).build())
         .setOnClickListener(onAsk).build()
     val browse = Action.Builder().setTitle("Library").setIcon(CarIcon.Builder(androidx.core.graphics.drawable.IconCompat.createWithResource(context, android.R.drawable.ic_menu_agenda)).build())
         .setOnClickListener(onBrowse).build()
-    return androidx.car.app.media.model.MediaPlaybackTemplate.Builder().setHeader(Header.Builder().setTitle("Now playing")
-        .setStartHeaderAction(Action.APP_ICON).addEndHeaderAction(ask).addEndHeaderAction(browse).build()).build()
+    val header = Header.Builder().setTitle(if (hasEpisode) "Now playing" else "DistillPod")
+        .setStartHeaderAction(Action.APP_ICON).addEndHeaderAction(ask).addEndHeaderAction(browse).build()
+    // The host times out waiting for a media selection if we show the native player too early.
+    if (!hasEpisode) return MessageTemplate.Builder("Choose an episode from Library or add podcasts on your phone.")
+        .setHeader(header).build()
+    return androidx.car.app.media.model.MediaPlaybackTemplate.Builder().setHeader(header).build()
 }
 
 class CarVoiceLibraryScreen(context: CarContext) : Screen(context) {

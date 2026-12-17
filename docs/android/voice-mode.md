@@ -30,11 +30,11 @@ Answers may use general knowledge for explanations, examples, comparisons and re
 
 ## Android Auto feasibility
 
-The enabled preview declares the templated media category and Car API 8. It presents Ask when a phone key is configured, Test microphone and Cancel and resume on a dedicated voice screen. Key entry stays in Settings → Voice on the phone. Google documents restrictions on templated media distribution; this is a personal-alpha prototype, not a claim of production Play eligibility.
+The enabled preview declares the templated media category and Car API 8. With no episode selected, it offers Library and instructions for adding podcasts. Selecting an episode brings up the native player. It presents Ask when a phone key is configured, Test microphone and Cancel and resume on a dedicated voice screen. Key entry stays in Settings → Voice on the phone. Google documents restrictions on templated media distribution; this is a personal-alpha prototype, not a claim of production Play eligibility.
 
 Test microphone records approximately three seconds and plays the recording back. This tests microphone/speaker routing without an API request or saved recording. Real Ask streams the question and selected transcript text directly to OpenAI. No voice application server is involved.
 
-Use Desktop Head Unit and a parked physical car to check the car screen, actual microphone source, USB/wireless modes, locked phone, permission rejection, cancellation, calls, navigation, disconnect and repeated sessions. A phone build or unit test cannot establish car compatibility. Host validation allows test hosts only in debuggable builds; release builds require privileged trusted hosts.
+Use Desktop Head Unit and a parked physical car to check the car screen, actual microphone source, USB/wireless modes, locked phone, permission rejection, cancellation, calls, navigation, disconnect and repeated sessions. A phone build or unit test cannot establish car compatibility. Debuggable builds allow test hosts. Release builds use the [AndroidX host validator](https://developer.android.com/reference/androidx/car/app/CarAppService#createHostValidator()) with its package and signing certificate allowlist so Android Auto can connect even without the privileged template renderer permission.
 
 ## Playback and resource ownership
 
