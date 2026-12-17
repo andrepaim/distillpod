@@ -1,6 +1,7 @@
 package dev.distillpod.android.ai
 
 import dev.distillpod.android.AuthSession
+import dev.distillpod.android.WebAnswer
 import dev.distillpod.android.SubscriptionProvider
 import dev.distillpod.android.data.AppSettings
 import java.util.concurrent.Executors
@@ -12,7 +13,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 
 data class AiText(val text: String, val model: String)
-interface AiGateway { suspend fun complete(instructions: String, input: String, onDelta: (String) -> Unit = {}): AiText }
+interface AiGateway {
+    suspend fun complete(instructions: String, input: String, onDelta: (String) -> Unit = {}): AiText
+    suspend fun searchWeb(query: String): WebAnswer = error("Web search unavailable")
+}
 
 /**
  * The saved model while the account still offers it, otherwise the first available one, so a retired model, a plan change
@@ -37,7 +41,13 @@ class ChatGptGateway internal constructor(
         catalog.get()?.takeIf { it.token == token && clock() - it.fetchedAt in 0 until CATALOG_TTL_MS }?.let { return it.models }
         return provider.models(token, register).also { catalog.set(Catalog(token, it, clock())) }
     }
-    override suspend fun complete(instructions: String, input: String, onDelta: (String) -> Unit): AiText {
+    override suspend fun complete(instructions: String, input: String, onDelta: (String) -> Unit): AiText =
+        request { token, model, register -> AiText(provider.respond(token, model, instructions, input, register, onDelta), model) }
+
+    override suspend fun searchWeb(query: String): WebAnswer =
+        request { token, model, register -> provider.searchWeb(token, model, query, register) }
+
+    private suspend fun <T> request(send: (String, String, (Call) -> Unit) -> T): T {
         val selected = selectedModel()
         return suspendCancellableCoroutine { continuation ->
             val active = AtomicReference<Call?>()
@@ -48,7 +58,7 @@ class ChatGptGateway internal constructor(
                     val models = auth.withAccessToken { models(it, register) }
                     val model = resolveAiModel(selected, models) ?: error("No entitled text model")
                     if (!continuation.isActive) return@submit
-                    val result = AiText(auth.withAccessToken { provider.respond(it, model, instructions, input, register, onDelta) }, model)
+                    val result = auth.withAccessToken { send(it, model, register) }
                     if (continuation.isActive) continuation.resume(result)
                 } catch (error: Exception) {
                     // A rejected request may mean entitlements changed: the next request reads a fresh catalog.

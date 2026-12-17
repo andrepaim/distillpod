@@ -6,6 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import dev.distillpod.android.ai.*
 import dev.distillpod.android.data.*
 import kotlinx.coroutines.*
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -84,6 +86,83 @@ class UnderstandingTest {
             assertEquals(2, calls)
         } finally { db.close() }
     }
+    @Test fun `fact check sends only the lookup to web search and keeps both kinds of evidence`() = runBlocking {
+        val db = database()
+        try {
+            seed(db)
+            MockWebServer().use { server ->
+                val token = """{"access_token":"test","refresh_token":"refresh","client_id":"client","subject":"account","expires_at":9999999999999}"""
+                val auth = AuthSession({ token }, { error("Unexpected credential write") }, server.url("/auth/"))
+                val gateway = ChatGptGateway(auth, { "fixture" }, SubscriptionProvider(server.url("/v1/")))
+                server.enqueue(MockResponse().setBody("""{"models":[{"slug":"fixture","visibility":"list"}]}"""))
+                val reply = """{"answer":"Practice helps.","supported":true,"sources":[0],"webQuery":"Does practice improve skills?"}"""
+                val delta = JSONObject().put("type", "response.output_text.delta").put("delta", reply)
+                server.enqueue(MockResponse().setBody("data: $delta\n\ndata: " + """{"type":"response.completed","response":{"status":"completed"}}""" + "\n\n"))
+                val web = """{"type":"response.completed","response":{"status":"completed","output":[
+                    {"type":"web_search_call","status":"completed"},
+                    {"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text",
+                    "text":"Studies agree. [1]","annotations":[{"type":"url_citation","url":"https://study.test/report","start_index":15,"end_index":18}]}]}]}}"""
+                server.enqueue(MockResponse().setBody("data: " + JSONObject(web) + "\n\n"))
+                val repo = EpisodeUnderstanding(db, gateway, {}, {})
+                val id = repo.ask("e", "Fact check the claim for my private project")
+                repo.runReply(id)
+                val row = db.library().message(id)!!
+                assertEquals(row.error, "succeeded", row.state)
+                assertEquals(3, server.requestCount)
+                server.takeRequest()
+                assertFalse(JSONObject(server.takeRequest().body.readUtf8()).has("tools"))
+                val search = JSONObject(server.takeRequest().body.readUtf8())
+                assertEquals("web_search", search.getJSONArray("tools").getJSONObject(0).getString("type"))
+                assertFalse(search.getBoolean("store"))
+                assertEquals("Does practice improve skills?", search.getJSONArray("input").getJSONObject(0).getString("content"))
+                assertTrue(row.text.contains("Practice helps."))
+                assertTrue(row.text.contains("From the web"))
+                assertTrue(row.text.contains("Studies agree."))
+                assertEquals(0L, JSONArray(row.sourcesJson).getLong(0))
+                val restored = database()
+                try {
+                    val backup = LibraryBackup(restored)
+                    backup.merge(backup.preview(LibraryBackup(db).export().inputStream()))
+                    val copy = restored.library().message(id)!!
+                    val webAnswer = WebAnswer.read(copy.text, JSONArray(copy.sourcesJson).getJSONObject(1))
+                    assertEquals("https://study.test/report", webAnswer.links.single().url)
+                } finally { restored.close() }
+            }
+        } finally { db.close() }
+    }
+    @Test fun `search denial preserves the episode and retry can return web evidence without timestamps`() = runBlocking {
+        val db = database()
+        try {
+            seed(db)
+            var first = true
+            val ai = object : AiGateway {
+                override suspend fun complete(instructions: String, input: String, onDelta: (String) -> Unit) =
+                    AiText(if (first) """{"answer":"Practice helps.","supported":true,"sources":[0],"webQuery":"Evidence?"}"""
+                        else """{"answer":"No specific evidence here.","supported":false,"sources":[],"webQuery":"Evidence?"}""", "fixture")
+                override suspend fun searchWeb(query: String): WebAnswer {
+                    if (first) throw AccountEntitlementDenied()
+                    return WebAnswer("Study [study.test]", listOf(WebLink(6, "https://study.test/a")))
+                }
+            }
+            val repo = EpisodeUnderstanding(db, ai, {}, {})
+            val id = repo.ask("e", "Is there outside evidence?")
+            repo.runReply(id)
+            val partial = db.library().message(id)!!
+            assertEquals("failed", partial.state)
+            assertTrue(partial.error!!.contains("Web search unavailable"))
+            assertEquals("Practice helps.", partial.text)
+            assertEquals("[0]", partial.sourcesJson)
+            first = false
+            repo.retryReply(id)
+            repo.runReply(id)
+            val row = db.library().message(id)!!
+            assertEquals("succeeded", row.state)
+            assertTrue(row.text.startsWith("The selected transcript excerpts do not support"))
+            assertEquals(1, JSONArray(row.sourcesJson).length())
+            assertTrue(row.text.contains("Study [study.test]"))
+        } finally { db.close() }
+    }
+
     @Test fun `late error from a cancelled attempt cannot replace a successful retry`() = runBlocking {
         val db = database()
         try {
