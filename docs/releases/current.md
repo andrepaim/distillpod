@@ -1,15 +1,12 @@
-DistillPod 0.39.1-alpha.1 fixes a [ChatGPT sign-in timeout on Android](https://github.com/andrepaim/distillpod/issues/340). On a Galaxy S22 Ultra, the phone could freeze DistillPod while Chrome was waiting for approval. The browser could then time out trying to reach `127.0.0.1`.
+DistillPod 0.39.2-play.1 fixes an Android Auto launch error that could prevent you from opening the app on the car display.
 
-DistillPod now keeps the sign-in listener active for up to **2½ minutes**. You may see a **Connecting to ChatGPT** notification. When the browser says **Connection received**, return to DistillPod right away to finish connecting.
+If no episode is selected, open **Library** to choose one. If your library is empty, add podcasts on your phone first. The car player appears when an episode is selected.
 
-If the browser stalls, return to **Settings → ChatGPT**. If the app is still waiting, tap **Cancel sign-in** and try again. After the wait expires you can start a fresh attempt directly.
-
-Install the signed APK over the existing app to keep your data. This update retains the application ID and signing identity and increases the version code to **65**. There are no database, backup, sync, account protocol or permission changes.
+This Google Play update uses version code **66**. Update through your existing Google Play testing track to keep your library and settings. This release has no database, backup, account or permission changes.
 
 **Validation and limits**
 
-- A delayed synthetic Chrome redirect reached a separate test build on a Galaxy S22 Ultra running Android 16 and on an Android 15 emulator. The test used a local approval page. It did not grant access to a real account.
-- Automated tests cover late callbacks, timeouts, failed service starts, cancellation and exchange on return. A browser approval alone still does not confirm a connection.
-- Other [0.39.0-alpha.1 limitations](https://github.com/andrepaim/distillpod/releases/tag/v0.39.0-alpha.1) still apply, including the limited time to reload a completed sign-in page.
+- All four launch checks passed on a Galaxy S22 Ultra with Android Auto and the Desktop Head Unit. The test used a separate, non-debuggable build of the corrected code with an empty library.
+- An Android 16 emulator confirmed the switch between the prompt and the player when selecting and clearing an episode. Vehicle audio and live voice calls were outside these tests.
 
-[View changes since 0.39.0-alpha.1](https://github.com/andrepaim/distillpod/compare/v0.39.0-alpha.1...v0.39.1-alpha.1).
+[View changes since 0.39.1-alpha.1](https://github.com/andrepaim/distillpod/compare/v0.39.1-alpha.1...v0.39.2-play.1).
