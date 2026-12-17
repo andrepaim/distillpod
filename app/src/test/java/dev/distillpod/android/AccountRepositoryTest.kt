@@ -204,6 +204,9 @@ class AccountRepositoryTest {
                 val done = withTimeout(10_000) { started.repo.state.first { !it.busy } }
                 assertEquals("Sign-in expired. Start a fresh attempt.", done.message)
                 assertFalse(done.retry); assertFalse(done.connected)
+                // fail() publishes the result before connect() closes the listener in finally.
+                // A probe racing that close can be reset mid-connect instead of refused.
+                withTimeout(2_000) { scope.coroutineContext.job.children.toList().joinAll() }
                 assertPortClosed(started.callback)
             } finally { scope.cancel() }
         }
