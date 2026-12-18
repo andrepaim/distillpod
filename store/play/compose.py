@@ -35,20 +35,29 @@ def phone(img, cap, x, y, w, bez=16, r_out=70, r_in=56):
     img.paste(cap, (x, y), mask)
 def screenshot(s, n):
     W, H = 1080, 1920; img = Image.new("RGBA", (W, H), BG)
-    pw = s.get("phone_w", 800); px = (W - pw) // 2
     d = ImageDraw.Draw(img); fl, fh, fs = font("inter_semibold", 30), font("inter_bold", s.get("head_size", 78)), font("inter_regular", 38)
     width = W - 2 * 90; hl = wrap(d, s["head"], fh, width); sl = wrap(d, s.get("sub", ""), fs, width) if s.get("sub") else []
     lh, ls = round(fh.size * 1.16), 52
     text_h = (56 if s.get("label") else 0) + len(hl) * lh + (22 + len(sl) * ls if sl else 0)
-    py = 110 + text_h + 80
+    cap = capture(s["img"], s.get("crop_bottom", 0))
+    # Reserve the bezel and whitespace before scaling. Pillow includes the
+    # last pixel of the bezel, so leave that pixel inside the bottom margin.
+    bezel, margin, gap = 16, 64, 64
+    bottom = H - margin - bezel - 1
+    available = bottom - (margin + text_h + gap + bezel)
+    pw = min(s.get("phone_w", 640), W - 2 * (margin + bezel), available * cap.width // cap.height)
+    if pw <= 0:
+        raise ValueError(f"No space for phone in screenshot {s['id']}")
+    px = (W - pw) // 2
+    py = bottom - round(cap.height * pw / cap.width)
     img = glow(img, W // 2, py + 620, 560, 46); d = ImageDraw.Draw(img)
-    x, y = 90, 110
+    x, y = 90, (py - bezel - text_h) // 2
     if s.get("label"):
         d.rounded_rectangle([x, y + 4, x + 7, y + 34], 3, fill=ACC); d.text((x + 24, y), s["label"].upper(), font=fl, fill=ACC, features=["-kern"]); y += 56
     for l in hl: d.text((x, y), l, font=fh, fill=TEXT); y += lh
     y += 22
     for l in sl: d.text((x, y), l, font=fs, fill=MUTED); y += ls
-    phone(img, capture(s["img"], s.get("crop_bottom", 0)), px, py, pw)
+    phone(img, cap, px, py, pw, bez=bezel)
     out = O / f"phone-{n}-{s['id']}.png"; img.convert("RGB").save(out, optimize=True); return out
 def feature(f):
     W, H = 1024, 500; img = glow(Image.new("RGBA", (W, H), BG), 800, 260, 300, 46); d = ImageDraw.Draw(img)
