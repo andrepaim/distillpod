@@ -5,8 +5,7 @@
    "img": "player.png",
    "head": "The AI podcast player that runs on your ChatGPT account",
    "head_size": 70,
-   "sub": "Sign in once. Summaries, answers and saved takeaways use the plan you already have.",
-   "phone_w": 640
+   "sub": "Sign in once. Summaries, answers and saved takeaways use the plan you already have."
   },
   {
    "id": "takeaway",
