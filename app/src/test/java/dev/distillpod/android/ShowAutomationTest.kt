@@ -49,7 +49,7 @@ class ShowAutomationTest {
     }
     @Test fun `failed initial refresh does not admit backlog and 304 can initialize cached baseline`() = fixture { db, server, repo ->
         db.automation().putShow(ShowAutomationEntity("p", 1000))
-        server.enqueue(MockResponse().setResponseCode(503))
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(503)) }
         assertTrue(runCatching { repo.refresh("p") }.isFailure)
         assertFalse(db.automation().show("p")!!.initialized)
         server.enqueue(feed("backlog")); repo.refresh("p")

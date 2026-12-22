@@ -208,7 +208,7 @@ class LibraryWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             throw cancelled
         }
         catch (error: Exception) {
-            // The Library already names a feed's HTTP, parse or connection failure: not an app failure (#294).
+            // The show page explains a feed's HTTP, parse or connection failure: not an app failure (#294).
             val feedReason = if (kind == "refresh") feedRefreshDiagnosticReason(error) else null
             if (feedReason != null) graph.diagnostics.event("worker.failed", reason = feedReason)
             else graph.diagnostics.failure("worker", error)

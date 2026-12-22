@@ -228,6 +228,12 @@ class ListeningDesignDeviceTest {
             compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Retry Design validation show"))
             compose.onNodeWithContentDescription("Retry Design validation show").assertIsDisplayed()
             screenshot("show-feed-error")
+            // Return to the same cached rows with the failed refresh still stored.
+            withContext(Dispatchers.Main) { vm.root("library") }
+            compose.waitUntil(10000) { compose.onAllNodesWithText("Continue listening").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasScrollAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+                .performScrollToNode(hasTestTag("library-filters"))
+            compose.onNodeWithTag("feed-problems").assertDoesNotExist()
         } finally {
             val originalIds = original.getJSONArray("queue").let { a -> (0 until a.length()).map { a.getString(it) } }
             val episodes = originalIds.mapNotNull { dao.episode(it) }

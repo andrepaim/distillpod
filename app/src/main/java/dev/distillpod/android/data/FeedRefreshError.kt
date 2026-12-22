@@ -5,10 +5,20 @@ import java.io.IOException
 import org.xml.sax.SAXException
 
 /** A feed server answered with a non-success status. */
-class FeedHttpException(val code: Int) : IllegalStateException("Feed refresh failed (HTTP $code)")
+class FeedHttpException(val code: Int, val retryAfter: Boolean = false) : IllegalStateException("Feed refresh failed (HTTP $code)")
+
+internal class FeedOfflineException : IOException()
+
+/** Only retry temporary failures. Leave a publisher's requested delay to a later scheduled check. */
+internal fun retryableFeedError(error: Exception): Boolean = when (error) {
+    is FeedHttpException -> !error.retryAfter && error.code in listOf(500, 502, 503, 504)
+    is java.net.SocketException, is java.net.UnknownHostException, is java.net.SocketTimeoutException,
+    is java.io.EOFException -> true
+    else -> false
+}
 
 /**
- * A short reason for a failed feed refresh, shown with the show's name in the Library (#146).
+ * A short reason for a failed feed refresh, shown on the affected show page (#146).
  * Raw exception text can include URLs or provider details, so only known failure kinds are described.
  */
 fun feedRefreshError(error: Throwable): String = when (error) {
@@ -24,7 +34,7 @@ fun feedRefreshError(error: Throwable): String = when (error) {
 }
 
 /**
- * The diagnostic reason for a refresh failure the Library already explains (#294): the feed server's
+ * The diagnostic reason for a refresh failure the show page explains (#294): the feed server's
  * status, an unreadable feed or no connection. These describe the publisher or the network, not an app
  * failure. Null for anything else, which remains a reported worker failure.
  */
@@ -36,7 +46,7 @@ fun feedRefreshDiagnosticReason(error: Throwable): String? = when (error) {
 }
 
 private const val FEED_REFRESH_FAILED = "The feed couldn't be refreshed."
-/** Stored by earlier versions; its second sentence repeats the Library notice. */
+/** Stored by earlier versions; keep the current short wording. */
 private const val LEGACY_FEED_REFRESH_FAILED = "Refresh failed. Saved episodes are still available."
 
 /** The stored reason as shown to the user. */

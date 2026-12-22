@@ -8,7 +8,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
@@ -28,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -188,69 +186,22 @@ internal fun episodeInProgress(ep: EpisodeEntity, player: PlaybackState): Boolea
     } else if (ep.localFile == null) TextButton(onClick = onDownload) { Icon(Icons.Default.Download, null, Modifier.size(18.dp)); Text(if (ep.downloadState in listOf("paused", "failed")) " Resume" else " Download") }
 }
 
-/**
- * Followed shows whose last refresh failed, each with its reason and a way out (#146). On a show page,
- * only that show's own error appears. With [onDismiss], a rightward swipe or the "Dismiss warning"
- * accessibility action hides the warning; it changes nothing stored about the shows (#264).
- */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
-@Composable internal fun FeedProblems(problems: List<PodcastEntity>, showPage: Boolean, refreshing: Boolean, onRetry: (String) -> Unit,
-    onOpen: (String) -> Unit, onUnsubscribe: (String) -> Unit, now: Long = System.currentTimeMillis(), onDismiss: (() -> Unit)? = null) {
-    if (problems.isEmpty()) return
-    if (onDismiss == null) { FeedProblemsCard(problems, showPage, refreshing, onRetry, onOpen, onUnsubscribe, now, null); return }
-    // The list keeps saved item state after the warning leaves; a warning for other failures starts unswiped.
-    val state = key(problems.map(::feedProblemKey)) { rememberSwipeToDismissBoxState() }
-    val latestDismiss by rememberUpdatedState(onDismiss)
-    // A short or cancelled swipe settles back to Settled; only a completed one dismisses.
-    LaunchedEffect(state.currentValue) { if (state.currentValue == SwipeToDismissBoxValue.StartToEnd) latestDismiss() }
-    SwipeToDismissBox(state, enableDismissFromEndToStart = false, backgroundContent = {}, modifier = Modifier.testTag("feed-problems-swipe")) {
-        FeedProblemsCard(problems, showPage, refreshing, onRetry, onOpen, onUnsubscribe, now, onDismiss)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable private fun FeedProblemsCard(problems: List<PodcastEntity>, showPage: Boolean, refreshing: Boolean, onRetry: (String) -> Unit,
-    onOpen: (String) -> Unit, onUnsubscribe: (String) -> Unit, now: Long, onDismiss: (() -> Unit)?) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf<PodcastEntity?>(null) }
-    confirm?.let { show ->
-        UnsubscribeConfirmDialog(show.title, onConfirm = { confirm = null; onUnsubscribe(show.id) }, onDismiss = { confirm = null })
-    }
+/** The affected show keeps its reason and a direct retry, even when opened from a saved episode. */
+@Composable internal fun ShowFeedProblem(show: PodcastEntity, refreshing: Boolean, onRetry: () -> Unit) {
+    val reason = show.error ?: return
     val tint = MaterialTheme.colorScheme.tertiary
     Surface(color = tint.copy(alpha = .07f), shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, tint.copy(alpha = .28f)),
         modifier = Modifier.fillMaxWidth().testTag("feed-problems")) {
-        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Default.CloudOff, null, tint = tint, modifier = Modifier.size(20.dp))
-                // The summary is one TalkBack stop; it carries the swipe's equivalent action.
-                Column(Modifier.weight(1f).then(if (onDismiss == null) Modifier else Modifier.semantics(mergeDescendants = true) {
-                    customActions = listOf(CustomAccessibilityAction("Dismiss warning") { onDismiss(); true })
-                })) {
-                    Text(when {
-                        showPage -> "This show couldn't refresh"
-                        problems.size == 1 -> "1 show couldn't refresh"
-                        else -> "${problems.size} shows couldn't refresh"
-                    }, style = MaterialTheme.typography.titleSmall, color = tint)
-                    Text("Saved episodes are still available.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (!showPage && problems.size > 1) TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide details" else "Show details") }
+                Text("This show couldn't refresh", style = MaterialTheme.typography.titleSmall, color = tint)
             }
-            if (showPage || problems.size == 1 || expanded) problems.forEach { show ->
-                Column(Modifier.padding(start = 30.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (!showPage) Text(show.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    show.error?.let { Text(feedErrorText(it), style = MaterialTheme.typography.bodySmall) }
-                    if (show.refreshedAt > 0) Text("Last updated ${episodeDate(show.refreshedAt, now)}",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(Modifier.offset(x = (-12).dp)) {
-                        TextButton(onClick = { onRetry(show.id) }, enabled = !refreshing,
-                            modifier = Modifier.semantics { contentDescription = "Retry ${show.title}" }) { Text("Retry") }
-                        if (!showPage) {
-                            TextButton(onClick = { onOpen(show.id) }, modifier = Modifier.semantics { contentDescription = "Open ${show.title}" }) { Text("Open show") }
-                            TextButton(onClick = { confirm = show }, modifier = Modifier.semantics { contentDescription = "Unsubscribe from ${show.title}" }) { Text("Unsubscribe") }
-                        }
-                    }
-                }
-            }
+            Text(feedErrorText(reason), style = MaterialTheme.typography.bodySmall)
+            if (show.refreshedAt > 0) Text("Last updated ${episodeDate(show.refreshedAt)}",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = onRetry, enabled = !refreshing, modifier = Modifier.offset(x = (-12).dp)
+                .semantics { contentDescription = "Retry ${show.title}" }) { Text("Retry") }
         }
     }
 }

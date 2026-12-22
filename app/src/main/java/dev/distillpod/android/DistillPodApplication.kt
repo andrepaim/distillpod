@@ -2,6 +2,8 @@ package dev.distillpod.android
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.room.withTransaction
 import dev.distillpod.android.ai.AccountRepository
 import dev.distillpod.android.data.*
@@ -28,7 +30,10 @@ class AppGraph internal constructor(val context: Context, val scope: CoroutineSc
     /** Null in a build without YouTube sources (#319). */
     val youtube: dev.distillpod.android.video.YouTubeSupport? = dev.distillpod.android.video.YouTubeBuild.create(context, http, diagnostics)
     val podcasts = PodcastRepository(db, http, onSubscriptionChanged = { syncAccount.kick() }, onFeedNeeded = { jobs.refresh(it) }, youtube = youtube,
-        upgradeOnce = settings::once)
+        online = {
+            val manager = context.getSystemService(ConnectivityManager::class.java)
+            manager.getNetworkCapabilities(manager.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        }, upgradeOnce = settings::once)
     val portableSync by lazy {dev.distillpod.android.sync.PortableLibrarySync(db,changed={syncAccount.kick()})}
     val collectionSync by lazy {dev.distillpod.android.sync.CollectionSync(db,changed={syncAccount.kick()})}
     val activeFiles = ActiveFiles()
