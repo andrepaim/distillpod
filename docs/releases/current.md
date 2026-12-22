@@ -1,12 +1,15 @@
-DistillPod 0.39.2-play.1 fixes an Android Auto launch error that could prevent you from opening the app on the car display.
+DistillPod 0.40.0-alpha.1 opens your Library without a warning about earlier refresh failures. You can keep browsing and playing downloaded episodes while the app checks for new ones.
 
-If no episode is selected, open **Library** to choose one. If your library is empty, add podcasts on your phone first. The car player appears when an episode is selected.
+- Pull down to refresh or choose **Refresh feeds**. If you're offline, a brief message confirms that the app will try again when connected. Temporary feed errors get two quiet retries when appropriate. If a feed still fails, open that show for details and **Retry**.
+- **Ask this episode** can now look up outside context and fact checks. Episode timestamps and web citations appear separately. ChatGPT may send search terms to search providers. Ask for an episode-only answer to stick to the transcript.
+- Android Auto now recognizes supported signed hosts and offers **Library** when no episode is selected.
 
-This Google Play update uses version code **66**. Update through your existing Google Play testing track to keep your library and settings. This release has no database, backup, account or permission changes.
+**Updating**
+
+Install this signed APK over your existing personal alpha. Build 67 keeps the same application ID and signing certificate. No database migration, backup format change or new permission is required. If you installed through Google Play, stay on that update channel.
 
 **Validation and limits**
 
-- All four launch checks passed on a Galaxy S22 Ultra with Android Auto and the Desktop Head Unit. The test used a separate, non-debuggable build of the corrected code with an empty library.
-- An Android 16 emulator confirmed the switch between the prompt and the player when selecting and clearing an episode. Vehicle audio and live voice calls were outside these tests.
+Refresh checks cover offline requests, recovery, saved episodes and the show retry action. Android controls when queued work runs after reconnection. Physical network switching and in-place installation on a phone were not tested for this release.
 
-[View changes since 0.39.1-alpha.1](https://github.com/andrepaim/distillpod/compare/v0.39.1-alpha.1...v0.39.2-play.1).
+[Changes since the previous APK](https://github.com/andrepaim/distillpod/compare/v0.39.1-alpha.1...v0.40.0-alpha.1)
