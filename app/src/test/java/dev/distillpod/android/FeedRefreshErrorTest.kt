@@ -69,6 +69,20 @@ class FeedRefreshErrorTest {
         } finally { db.close() }
     }
 
+    @Test fun `an unreachable publisher on a connected phone still gets a show-specific error`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+        try {
+            db.library().putPodcast(PodcastEntity("p", "https://example.test/feed", "Show"))
+            var requests = 0
+            val http = OkHttpClient.Builder().addInterceptor { requests++; throw ConnectException() }.build()
+            val repo = PodcastRepository(db, http, online = { true })
+            val message = repo.manualRefresh("p")
+            assertEquals(3, requests)
+            assertEquals("Couldn't reach the feed. Check your connection and try again.", message)
+            assertEquals(message, db.library().podcast("p")!!.error)
+        } finally { db.close() }
+    }
+
     @Test fun `losing the connection midway stops the batch without recording publisher errors`() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
         try {

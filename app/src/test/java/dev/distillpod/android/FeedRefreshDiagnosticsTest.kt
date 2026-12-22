@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * #294: a feed that answers an HTTP error, is unreadable or cannot be reached is the publisher's or the
- * network's state. The Library already names it; it is not an internal app failure.
+ * network's state. These conditions keep their diagnostic reasons without reporting an app failure.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -78,13 +78,15 @@ class FeedRefreshDiagnosticsTest {
                 assertEquals(ListenableWorker.Result.failure(), refresh("unreadable"))
                 val closed = server.url("/gone").toString()
                 server.shutdown()
+                val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
+                org.robolectric.Shadows.shadowOf(connectivity).setActiveNetworkInfo(null)
                 dao.putPodcast(PodcastEntity("offline", closed, "Offline"))
                 assertEquals(ListenableWorker.Result.failure(), refresh("offline"))
             }
-            // The Library's explanation is unchanged.
+            // A disconnected phone is not a problem with the show. Keep publisher errors on the show page.
             assertEquals("The feed address no longer works (HTTP 404).", dao.podcast("http-error")!!.error)
             assertEquals("The feed couldn't be read. It may not be a valid podcast feed.", dao.podcast("unreadable")!!.error)
-            assertEquals("Couldn't reach the feed. Check your connection and try again.", dao.podcast("offline")!!.error)
+            assertNull(dao.podcast("offline")!!.error)
             val payloads = payloads(diagnostics, barrier)
             assertFalse(payloads.joinToString(), payloads.any { it.contains("Diagnostic failure") })
             assertEquals(listOf("publisher", "invalid_data", "network_or_storage"), workerFailures(payloads))
