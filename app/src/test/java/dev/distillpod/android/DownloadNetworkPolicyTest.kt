@@ -134,6 +134,23 @@ class DownloadNetworkPolicyTest {
         }
     }
 
+    @Test fun `offline pulls use one connected request per scope even with periodic checks off`() = runBlocking {
+        fixture { graph, vm ->
+            val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
+            shadowOf(connectivity).setActiveNetworkInfo(null)
+            for (id in listOf(null, null, "policy-show")) {
+                vm.refresh(id)
+                settle { "refresh" !in vm.busy.value }
+                assertTrue(withTimeout(5000) { vm.messages.receive() }.contains("offline"))
+            }
+            for (name in listOf("refresh", "refresh:policy-show")) {
+                assertEquals(NetworkType.CONNECTED, active(name).constraints.requiredNetworkType)
+            }
+            assertTrue(work("refresh-periodic").all { it.state.isFinished })
+            assertNull(graph.db.library().podcast("policy-show")!!.error)
+        }
+    }
+
     @Test fun `periodic refresh runs on any network and keeps its registration across restarts`() = runBlocking {
         fixture { graph, vm ->
             // The Wi-Fi / unmetered setting (on by default) limits downloads only, never feed refresh (#233).

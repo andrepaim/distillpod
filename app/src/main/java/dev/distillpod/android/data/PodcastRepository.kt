@@ -6,6 +6,7 @@ import dev.distillpod.core.episodeId
 import dev.distillpod.core.parseFeedStream
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
@@ -55,6 +56,7 @@ class PodcastRepository(private val db: AppDatabase, private val http: OkHttpCli
     private val onSubscriptionChanged: () -> Unit = {},
     private val onFeedNeeded: (String) -> Unit = {},
     private val youtube: YouTubeSupport? = null,
+    private val online: () -> Boolean = { true },
     private val upgradeOnce: suspend (String, suspend () -> Unit) -> Unit = { _, _ -> }) {
     private val dao = db.library()
     private val subscriptionSync = dev.distillpod.android.sync.SubscriptionSyncStore(db)
@@ -250,42 +252,58 @@ class PodcastRepository(private val db: AppDatabase, private val http: OkHttpCli
         val podcast = dao.podcast(id) ?: return@withContext
         // Restored from a backup into a build without YouTube sources: kept as it is, never fetched (#319).
         if (youtube.cannotLoad(podcast.feedUrl)) throw YouTubeUnavailableException()
-        try {
-            YouTubeUrl.source(podcast.feedUrl)?.let { url ->
-                val feed = requireNotNull(youtube) { "YouTube support is unavailable" }.feed(id, url)
-                db.withTransaction {
-                    val latest = dao.podcast(id) ?: return@withTransaction
-                    dao.putPodcast(latest.copy(title = feed.title, author = feed.author, description = feed.description,
-                        imageUrl = feed.imageUrl, websiteUrl = url, refreshedAt = System.currentTimeMillis(), error = null))
-                    saveEpisodes(id, feed.episodes)
+        var retries = 0
+        while (true) {
+            try {
+                refreshOnce(podcast)
+                break
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                currentCoroutineContext().ensureActive()
+                if (error is java.io.IOException && !online()) throw FeedOfflineException()
+                if (retries >= 2 || !retryableFeedError(error)) {
+                    dao.setPodcastError(id, feedRefreshError(error))
+                    throw error
                 }
-                return@withContext
+                delay(500L shl retries)
+                retries++
+                if (!online()) throw FeedOfflineException()
             }
-            val request = Request.Builder().url(publicHttpUrl(podcast.feedUrl)).apply {
-                podcast.etag?.let { header("If-None-Match", it) }
-                podcast.lastModified?.let { header("If-Modified-Since", it) }
-            }.build()
-            http.newCall(request).execute().use { response ->
-                if (response.code == 304) {
-                    // `podcast` predates the request; a concurrent unsubscribe or edit must survive (#226).
-                    db.withTransaction { initializeAutomation(id); dao.markPodcastRefreshed(id, System.currentTimeMillis()) }
-                    return@use
-                }
-                if (!response.isSuccessful) throw FeedHttpException(response.code)
-                val feed = response.body!!.byteStream().use { parseFeedStream(id, it, response.request.url.toString()) }
-                db.withTransaction {
-                    // Keep stable IDs and locally saved state when redirect/metadata changes.
-                    val latest = dao.podcast(id) ?: return@withTransaction
-                    dao.putPodcast(latest.copy(title = feed.title, author = feed.author, description = feed.description,
-                        imageUrl = feed.imageUrl, websiteUrl = feed.websiteUrl, etag = response.header("ETag"), lastModified = response.header("Last-Modified"),
-                        refreshedAt = System.currentTimeMillis(), error = null))
-                    saveEpisodes(id, feed.episodes)
-                }
+        }
+    }
+
+    private suspend fun refreshOnce(podcast: PodcastEntity) {
+        val id = podcast.id
+        YouTubeUrl.source(podcast.feedUrl)?.let { url ->
+            val feed = requireNotNull(youtube) { "YouTube support is unavailable" }.feed(id, url)
+            db.withTransaction {
+                val latest = dao.podcast(id) ?: return@withTransaction
+                dao.putPodcast(latest.copy(title = feed.title, author = feed.author, description = feed.description,
+                    imageUrl = feed.imageUrl, websiteUrl = url, refreshedAt = System.currentTimeMillis(), error = null))
+                saveEpisodes(id, feed.episodes)
             }
-        } catch (error: Exception) {
-            if (error is kotlinx.coroutines.CancellationException) throw error
-            dao.setPodcastError(id, feedRefreshError(error))
-            throw error
+            return
+        }
+        val request = Request.Builder().url(publicHttpUrl(podcast.feedUrl)).apply {
+            podcast.etag?.let { header("If-None-Match", it) }
+            podcast.lastModified?.let { header("If-Modified-Since", it) }
+        }.build()
+        http.newCall(request).execute().use { response ->
+            if (response.code == 304) {
+                // `podcast` predates the request; a concurrent unsubscribe or edit must survive (#226).
+                db.withTransaction { initializeAutomation(id); dao.markPodcastRefreshed(id, System.currentTimeMillis()) }
+                return@use
+            }
+            if (!response.isSuccessful) throw FeedHttpException(response.code, response.header("Retry-After") != null)
+            val feed = response.body!!.byteStream().use { parseFeedStream(id, it, response.request.url.toString()) }
+            db.withTransaction {
+                // Keep stable IDs and locally saved state when redirect/metadata changes.
+                val latest = dao.podcast(id) ?: return@withTransaction
+                dao.putPodcast(latest.copy(title = feed.title, author = feed.author, description = feed.description,
+                    imageUrl = feed.imageUrl, websiteUrl = feed.websiteUrl, etag = response.header("ETag"), lastModified = response.header("Last-Modified"),
+                    refreshedAt = System.currentTimeMillis(), error = null))
+                saveEpisodes(id, feed.episodes)
+            }
         }
     }
 
@@ -382,11 +400,46 @@ class PodcastRepository(private val db: AppDatabase, private val http: OkHttpCli
         if(added>0) onSubscriptionChanged()
         return added
     }
-    /** One failing feed does not stop the others, but a stopped worker stops here instead of reporting success. */
-    suspend fun refreshAll() {
-        for (podcast in dao.podcasts().filter { it.subscribed && !youtube.cannotLoad(it.feedUrl) }) {
-            try { refresh(podcast.id) }
-            catch (_: Exception) { currentCoroutineContext().ensureActive() }
+    /** The same connected, unique work used for new subscriptions also accepts a whole-library request. */
+    internal suspend fun manualRefresh(id: String?): String = withContext(Dispatchers.IO) {
+        try {
+            if (!online()) throw FeedOfflineException()
+            if (id != null) {
+                refresh(id)
+                "Feed refresh finished"
+            } else {
+                val (total, failed) = refreshAll()
+                when {
+                    total == 0 -> "No shows to refresh."
+                    failed == 0 -> "Feed refresh finished"
+                    failed == total -> "Couldn't refresh your shows."
+                    else -> "Some shows couldn't refresh."
+                }
+            }
+        } catch (_: FeedOfflineException) {
+            onFeedNeeded(id.orEmpty())
+            "You're offline. We'll refresh when you're back online."
+        } catch (error: Exception) {
+            if (error is CancellationException || feedRefreshDiagnosticReason(error) == null) throw error
+            feedRefreshError(error)
         }
     }
+
+    /** A publisher failure is local to a show. A lost connection or cancellation stops the batch. */
+    suspend fun refreshAll(): FeedRefreshResult {
+        val shows = dao.podcasts().filter { it.subscribed && !youtube.cannotLoad(it.feedUrl) }
+        var failed = 0
+        for (podcast in shows) {
+            currentCoroutineContext().ensureActive()
+            try { refresh(podcast.id) }
+            catch (error: Exception) {
+                if (error is CancellationException || error is FeedOfflineException) throw error
+                currentCoroutineContext().ensureActive()
+                failed++
+            }
+        }
+        return FeedRefreshResult(shows.size, failed)
+    }
 }
+
+data class FeedRefreshResult(val total: Int, val failed: Int)

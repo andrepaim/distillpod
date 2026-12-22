@@ -94,7 +94,7 @@ class ProductionDataTest {
             val id = repo.subscribe(server.url("/feed").toString())
             server.enqueue(MockResponse().setBody(rss))
             assertEquals(id, repo.subscribe(server.url("/feed").toString()))
-            server.enqueue(MockResponse().setResponseCode(503))
+            repeat(3) { server.enqueue(MockResponse().setResponseCode(503)) }
             assertTrue(runCatching { repo.refresh(id) }.isFailure)
             assertEquals(1, db.library().podcasts().size); assertEquals("Saved", db.library().episodes().single().title)
             assertNotNull(db.library().podcast(id)!!.error)

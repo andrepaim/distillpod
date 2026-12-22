@@ -88,16 +88,6 @@ class AppViewModel(val graph: AppGraph, private val saved: SavedStateHandle) : V
      */
     internal val library: StateFlow<LibraryListing?> = libraryListings(podcasts, episodes, filter, player, backStack.map { it.lastOrNull() },
         pinnedShows.filterNotNull()).stateIn(viewModelScope, SharingStarted.Eagerly, null)
-    /**
-     * Keys of Library refresh warnings the owner swiped away (#264); see [undismissedFeedProblems]. Null until
-     * settings load, so a dismissed warning does not flash on launch; an unreadable store dismisses nothing.
-     */
-    internal val dismissedFeedProblems: StateFlow<Set<String>?> = graph.settings.dismissedFeedProblems
-        .catch { emit(emptySet()) }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-    /** Hides the Library warning for these failing shows until one of them refreshes, or another show fails. */
-    internal fun dismissFeedProblems(problems: List<PodcastEntity>) = action("dismiss-feed-problems") {
-        graph.settings.dismissFeedProblems(problems.mapTo(HashSet(), ::feedProblemKey))
-    }
     /** The same rows from current values, for a page composed before [library] reflects it. */
     internal fun currentLibraryListing(podcastId: String?): LibraryListing =
         libraryListing(podcasts.value, episodes.value, filter.value, podcastId, player.value.episodeId, pinnedShows.value.orEmpty())
@@ -248,8 +238,7 @@ class AppViewModel(val graph: AppGraph, private val saved: SavedStateHandle) : V
         }
     }
     fun refresh(id: String? = null) = action("refresh") {
-        if (id == null) graph.podcasts.refreshAll() else graph.podcasts.refresh(id)
-        messages.send("Feed refresh finished")
+        messages.send(graph.podcasts.manualRefresh(id))
     }
     fun play(id: String, position: Long? = null) = action("play") { graph.voice.cancel(false); graph.playback.play(id, position) }
     fun toggle() = action("toggle") { graph.voice.cancel(false); graph.playback.toggle() }

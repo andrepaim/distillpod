@@ -5,8 +5,6 @@ import dev.distillpod.android.data.PodcastEntity
 import dev.distillpod.android.features.LibraryListing
 import dev.distillpod.android.features.libraryListing
 import dev.distillpod.android.features.libraryListings
-import dev.distillpod.android.features.feedProblemKey
-import dev.distillpod.android.features.undismissedFeedProblems
 import dev.distillpod.android.playback.PlaybackState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,27 +90,15 @@ class LibraryListingTest {
         assertEquals("played", libraryListing(podcasts, episodes, "all", null, "removed").resume?.id)
     }
 
-    @Test fun `feed problems count followed shows on the Library and only the open show on its page (#146)`() {
-        val failing = listOf(followed.copy(error = "Couldn't reach the feed."), other.copy(error = "Old error"), channel)
-        // An unfollowed show is never refreshed, so its old error must not keep the notice up.
-        assertEquals(listOf("p1"), libraryListing(failing, episodes, "all", null, null).feedProblems.map { it.id })
-        assertEquals(listOf("p2"), libraryListing(failing, episodes, "all", "p2", null).feedProblems.map { it.id })
-        assertEquals(emptyList<String>(), libraryListing(failing, episodes, "all", "yt", null).feedProblems.map { it.id })
-        assertEquals(emptyList<String>(), libraryListing(podcasts, episodes, "all", null, null).feedProblems.map { it.id })
-    }
-
-    @Test fun `a dismissed refresh warning stays hidden until that show refreshes or another show fails (#264)`() {
-        val a = followed.copy(error = "Couldn't reach the feed.", refreshedAt = 100)
-        val b = channel.copy(error = "HTTP 404")
-        val dismissed = setOf(a, b).mapTo(HashSet(), ::feedProblemKey)
-        assertEquals(listOf(a, b), undismissedFeedProblems(listOf(a, b), emptySet()))
-        // Failing again on retry, with the same or another reason, is the same failure.
-        assertTrue(undismissedFeedProblems(listOf(a.copy(error = "HTTP 500"), b), dismissed).isEmpty())
-        // A show that refreshed successfully and then failed again is a new failure.
-        assertEquals(listOf("p1"), undismissedFeedProblems(listOf(a.copy(refreshedAt = 200), b), dismissed).map { it.id })
-        // So is a show that was not failing when the warning was dismissed.
-        val c = other.copy(subscribed = true, error = "Unreadable feed")
-        assertEquals(listOf("p2"), undismissedFeedProblems(listOf(a, b, c), dismissed).map { it.id })
+    @Test fun `stored failures stay off every Library filter while the affected show keeps its retry`() {
+        val failing = listOf(followed.copy(error = "Couldn't reach the feed."), other, channel.copy(error = "HTTP 404"))
+        for (filter in listOf("all", "progress", "downloads")) {
+            val home = libraryListing(failing, episodes, filter, null, null)
+            assertNull(home.failedShow)
+            assertEquals(libraryListing(podcasts, episodes, filter, null, null).visible, home.visible)
+        }
+        assertEquals(failing.first(), libraryListing(failing, episodes, "all", "p1", null).failedShow)
+        assertNull(libraryListing(failing, episodes, "all", "p2", null).failedShow)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

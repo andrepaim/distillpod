@@ -18,7 +18,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
-/** #146: a failed refresh records why, so the Library can name the problem instead of a generic notice. */
+/** #146: a failed refresh records why, so the affected show can explain the problem. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class FeedRefreshErrorTest {
@@ -38,6 +38,74 @@ class FeedRefreshErrorTest {
         // The generic text stored by earlier versions repeats the notice's own reassurance.
         assertEquals("The feed couldn't be refreshed.", feedErrorText("Refresh failed. Saved episodes are still available."))
         assertEquals("The feed refused access (HTTP 403).", feedErrorText("The feed refused access (HTTP 403)."))
+    }
+
+    @Test fun `a temporary publisher failure recovers silently within one refresh`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+        try {
+            MockWebServer().use { server ->
+                db.library().putPodcast(PodcastEntity("p", server.url("/rss").toString(), "Show"))
+                server.enqueue(MockResponse().setResponseCode(503))
+                server.enqueue(MockResponse().setResponseCode(304))
+                PodcastRepository(db, OkHttpClient()).refreshAll()
+                assertEquals(2, server.requestCount)
+                assertNull(db.library().podcast("p")!!.error)
+            }
+        } finally { db.close() }
+    }
+
+    @Test fun `offline manual refresh defers the selected scope and keeps stored shows intact`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+        try {
+            val show = PodcastEntity("p", "https://example.test/rss", "Show", refreshedAt = 123)
+            db.library().putPodcast(show)
+            val queued = mutableListOf<String>()
+            val http = OkHttpClient.Builder().addInterceptor { throw AssertionError("unexpected offline fetch") }.build()
+            val repo = PodcastRepository(db, http, onFeedNeeded = { queued += it }, online = { false })
+            assertEquals("You're offline. We'll refresh when you're back online.", repo.manualRefresh(null))
+            assertEquals("You're offline. We'll refresh when you're back online.", repo.manualRefresh("p"))
+            assertEquals(listOf("", "p"), queued)
+            assertEquals(show, db.library().podcast("p"))
+        } finally { db.close() }
+    }
+
+    @Test fun `losing the connection midway stops the batch without recording publisher errors`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+        try {
+            for (id in listOf("a", "b")) db.library().putPodcast(PodcastEntity(id, "https://example.test/$id", id))
+            var connected = true
+            val queued = mutableListOf<String>()
+            var requests = 0
+            val http = OkHttpClient.Builder().addInterceptor {
+                requests++
+                connected = false
+                throw UnknownHostException()
+            }.build()
+            val repo = PodcastRepository(db, http, onFeedNeeded = { queued += it }, online = { connected })
+            assertTrue(repo.manualRefresh(null).contains("offline"))
+            assertEquals(1, requests)
+            assertEquals(listOf(""), queued)
+            assertTrue(db.library().podcasts().all { it.error == null })
+        } finally { db.close() }
+    }
+
+    @Test fun `manual results distinguish partial and total failure and respect publisher retry limits`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+        try {
+            MockWebServer().use { server ->
+                for (id in listOf("a", "b")) db.library().putPodcast(PodcastEntity(id, server.url("/$id").toString(), id))
+                val repo = PodcastRepository(db, OkHttpClient())
+                server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "300"))
+                server.enqueue(MockResponse().setResponseCode(304))
+                assertEquals("Some shows couldn't refresh.", repo.manualRefresh(null))
+                repeat(2) { server.enqueue(MockResponse().setResponseCode(404)) }
+                assertEquals("Couldn't refresh your shows.", repo.manualRefresh(null))
+                assertEquals(4, server.requestCount)
+                server.enqueue(MockResponse().setResponseCode(304))
+                assertEquals("Feed refresh finished", repo.manualRefresh("a"))
+                assertNull(db.library().podcast("a")!!.error)
+            }
+        } finally { db.close() }
     }
 
     @Test fun `refresh stores the reason and a later success clears it`() = runBlocking {

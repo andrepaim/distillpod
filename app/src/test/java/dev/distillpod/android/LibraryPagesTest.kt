@@ -127,46 +127,20 @@ class LibraryPagesTest {
         assertEquals(listOf("pause:e2", "played:e3:false"), calls)
     }
 
-    @Test fun `library names each failing show with its reason and actions`() {
-        val problems = listOf(
-            show.copy(error = "Couldn't reach the feed. Check your connection and try again.", refreshedAt = Instant.parse("2026-11-01T12:00:00Z").toEpochMilli()),
-            PodcastEntity("p2", "https://example.test/two", "Second Synthetic Show", error = "The feed address no longer works (HTTP 404)."))
+    @Test fun `only the affected show offers a retry and disables it during refresh`() {
+        val failing = show.copy(error = "The feed refused access (HTTP 403).", refreshedAt = Instant.parse("2026-11-01T12:00:00Z").toEpochMilli())
+        val busy = androidx.compose.runtime.mutableStateOf(true)
         compose.setContent {
-            DistillTheme { FeedProblems(problems, showPage = false, refreshing = false, onRetry = { calls += "retry:$it" },
-                onOpen = { calls += "open:$it" }, onUnsubscribe = { calls += "unsubscribe:$it" }) }
+            DistillTheme { ShowFeedProblem(failing, busy.value) { calls += "retry" } }
         }
-        compose.onNodeWithText("2 shows couldn't refresh", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Show details").performClick()
-        compose.onNodeWithText("The Synthetic Listening Room").assertIsDisplayed()
-        compose.onNodeWithText("Couldn't reach the feed. Check your connection and try again.").assertIsDisplayed()
-        compose.onNodeWithText("Last updated ${episodeDate(problems[0].refreshedAt)}", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Second Synthetic Show").assertIsDisplayed()
-        compose.onNodeWithText("The feed address no longer works (HTTP 404).").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Retry The Synthetic Listening Room").performClick()
-        compose.onNodeWithContentDescription("Open Second Synthetic Show").performClick()
-        compose.onNodeWithContentDescription("Unsubscribe from Second Synthetic Show").performClick()
-        // Unfollowing syncs to other devices, so it is confirmed first.
-        assertEquals(listOf("retry:p1", "open:p2"), calls)
-        compose.onNode(hasText("Unsubscribe") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
-        assertEquals(listOf("retry:p1", "open:p2", "unsubscribe:p2"), calls)
-    }
-
-    @Test fun `a single failing show is shown directly and a show page has only its own error`() {
-        val failing = show.copy(error = "The feed refused access (HTTP 403).")
-        compose.setContent {
-            DistillTheme { androidx.compose.foundation.layout.Column {
-                Box(Modifier.testTag("library")) { FeedProblems(listOf(failing), showPage = false, refreshing = true, onRetry = {}, onOpen = {}, onUnsubscribe = {}) }
-                Box(Modifier.testTag("show")) { FeedProblems(listOf(failing), showPage = true, refreshing = false, onRetry = { calls += "retry:$it" }, onOpen = {}, onUnsubscribe = {}) }
-            } }
-        }
-        compose.onNode(hasText("The Synthetic Listening Room") and hasAnyAncestor(hasTestTag("library"))).assertIsDisplayed()
-        // A refresh in progress disables retry.
-        compose.onNode(hasContentDescription("Retry The Synthetic Listening Room") and hasAnyAncestor(hasTestTag("library"))).assertIsNotEnabled()
-        compose.onNode(hasText("This show couldn't refresh", substring = true) and hasAnyAncestor(hasTestTag("show"))).assertIsDisplayed()
-        compose.onNode(hasText("The feed refused access (HTTP 403).") and hasAnyAncestor(hasTestTag("show"))).assertIsDisplayed()
-        assertTrue(compose.onAllNodes(hasContentDescription("Unsubscribe from The Synthetic Listening Room") and hasAnyAncestor(hasTestTag("show"))).fetchSemanticsNodes().isEmpty())
-        compose.onNode(hasContentDescription("Retry The Synthetic Listening Room") and hasAnyAncestor(hasTestTag("show"))).performClick()
-        assertEquals(listOf("retry:p1"), calls)
+        compose.onNodeWithText("This show couldn't refresh").assertIsDisplayed()
+        compose.onNodeWithText("The feed refused access (HTTP 403).").assertIsDisplayed()
+        compose.onNodeWithText("Last updated ${episodeDate(failing.refreshedAt)}").assertIsDisplayed()
+        val retry = compose.onNodeWithContentDescription("Retry The Synthetic Listening Room")
+        retry.assertIsNotEnabled()
+        compose.runOnIdle { busy.value = false }
+        retry.performClick()
+        assertEquals(listOf("retry"), calls)
     }
 
     @Test fun `episode page has one filled button, an icon action row, then tools and a collapsed description`() {
