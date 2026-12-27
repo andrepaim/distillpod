@@ -38,9 +38,12 @@ class ShowPreferencesTest {
                     setOf("https://example.test/a", "https://example.test/b")), settings.shows.first())
                 assertFalse(settings.flow.first().wifiOnly)
                 settings.pinShow("https://example.test/a", false)
+                assertEquals(emptySet<String>(), settings.adSkipShows.first())
+                settings.skipShowAds("a", true); settings.skipShowAds("b", true); settings.skipShowAds("a", false)
             }
             settingsSession(context, file) { settings ->
                 assertEquals(setOf("https://example.test/b"), settings.shows.first().pinnedFeeds)
+                assertEquals(setOf("b"), settings.adSkipShows.first())
                 assertEquals(ShowSort.LATEST_EPISODE, settings.shows.first().sort)
             }
         } finally { directory.deleteRecursively() }

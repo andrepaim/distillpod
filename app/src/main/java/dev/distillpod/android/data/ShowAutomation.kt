@@ -2,6 +2,8 @@ package dev.distillpod.android.data
 
 import androidx.room.*
 import androidx.work.*
+import dev.distillpod.core.TimeRange
+import dev.distillpod.core.normalizeRanges
 import dev.distillpod.android.AppGraph
 import dev.distillpod.android.appGraph
 import kotlinx.coroutines.*
@@ -41,16 +43,57 @@ internal fun canSkipMarkedAds(ep: EpisodeEntity, transcript: TranscriptEntity?, 
 
 internal fun adSelectionRevision(analysis: AnalysisEntity) = "${analysis.revision}:${analysis.attempt}"
 
-internal suspend fun setEpisodeAdSkipping(db: AppDatabase, id: String, enabled: Boolean) = db.withTransaction {
+/** An episode's own choice wins over its show ([showSkips]) and the global default; an opt-in to an older analysis has lapsed. */
+internal fun adSkippingEnabled(analysis: AnalysisEntity, choice: EpisodeAdPreferenceEntity?, showSkips: Boolean, globalSkips: Boolean) = when {
+    choice == null -> showSkips || globalSkips
+    !choice.enabled -> false
+    else -> showSkips || choice.revision == adSelectionRevision(analysis)
+}
+
+// Legacy analyses did not distinguish unchecked suggestions from explicit exclusions.
+// Only newly generated ranges marked reviewed=false can be selected automatically.
+private fun org.json.JSONObject.isUnreviewed() = !optBoolean("reviewed", true)
+
+/** A show that always skips ads includes ranges nobody reviewed, until the episode has its own choice for this analysis. */
+internal fun adSelected(ad: org.json.JSONObject, analysis: AnalysisEntity, choice: EpisodeAdPreferenceEntity?, showSkips: Boolean) =
+    ad.optBoolean("approved") || showSkips && ad.isUnreviewed() && choice?.revision != adSelectionRevision(analysis)
+
+/** The ranges playback skips in the downloaded file, or null when skipping is off or the analysis is not of this audio. */
+internal fun adRangesToSkip(ep: AdSourceRow, transcript: TranscriptEntity?, analysis: AnalysisEntity, choice: EpisodeAdPreferenceEntity?,
+    showSkips: Boolean, globalSkips: Boolean): List<TimeRange>? {
+    if (analysis.state != "succeeded" || !adSkippingEnabled(analysis, choice, showSkips, globalSkips)) return null
+    if (transcript == null || transcript.revision != analysis.revision || transcript.fingerprint != ep.mediaFingerprint ||
+        transcript.state != "ready" || transcript.source == "online") return null
+    val ranges = runCatching {
+        val ads = org.json.JSONArray(analysis.adsJson)
+        (0 until ads.length()).map { ads.getJSONObject(it) }.filter { adSelected(it, analysis, choice, showSkips) }.mapNotNull { ad ->
+            val start = ad.getLong("startMs"); val end = ad.getLong("endMs")
+            if (start >= 0 && end <= ep.durationMs && end > start) TimeRange(start, end) else null
+        }
+    }.getOrDefault(emptyList())
+    return normalizeRanges(ranges, ep.durationMs)
+}
+
+/** Insights must use the same local transcript and playable ranges as playback. */
+internal fun showAdSkipNotice(ep: EpisodeEntity, localTranscript: TranscriptEntity?, analysis: AnalysisEntity,
+    choice: EpisodeAdPreferenceEntity?, showSkips: Boolean): Boolean {
+    if (!showSkips || ep.localFile == null) return false
+    val source = AdSourceRow(ep.id, ep.podcastId, ep.localFile, ep.mediaFingerprint, ep.durationMs)
+    val ranges = adRangesToSkip(source, localTranscript, analysis, choice, showSkips, globalSkips = false)
+    return !ranges.isNullOrEmpty() && File(ep.localFile).isFile
+}
+
+/** [showSkips]: the show always skips ads, so its unreviewed ranges are already selected when this choice is made. */
+internal suspend fun setEpisodeAdSkipping(db: AppDatabase, id: String, enabled: Boolean, showSkips: Boolean = false) = db.withTransaction {
     val ep = db.library().episode(id) ?: return@withTransaction
     val transcript = db.library().transcript(id)
     val analysis = db.library().analysis(id)
     require(canSkipMarkedAds(ep, transcript, analysis)) { "Prepare the current episode first" }
     val current = requireNotNull(analysis)
-    // The first opt-in selects suggested ranges. Preserve subsequent review exclusions.
-    if (enabled && db.automation().ad(id)?.revision != adSelectionRevision(current)) {
+    // The first opt-in selects suggested ranges. Preserve review exclusions made before or after it.
+    if ((enabled || showSkips) && db.automation().ad(id)?.revision != adSelectionRevision(current)) {
         val ads = org.json.JSONArray(current.adsJson)
-        repeat(ads.length()) { ads.getJSONObject(it).put("approved", true) }
+        repeat(ads.length()) { i -> ads.getJSONObject(i).let { if (it.isUnreviewed()) it.put("approved", true) } }
         db.library().putAnalysis(current.copy(adsJson = ads.toString()))
     }
     db.automation().putAd(EpisodeAdPreferenceEntity(id, adSelectionRevision(current), enabled))
@@ -90,7 +133,10 @@ class ShowAutomation(private val graph: AppGraph) {
     }
     suspend fun advance() = controls.withLock {
         AutomationProcessor(graph.db, { graph.account.state.value.connected }, graph.jobs::download,
-            { graph.transcription.prepare(it, allowOnline = false) }, graph.understanding::analyze).advance()
+            { id ->
+                // Replacing incomplete publisher text keeps it readable until the local transcript is ready (#229).
+                graph.transcription.prepare(id, forceLocal = library.transcript(id)?.state == "partial", allowOnline = false)
+            }, graph.understanding::analyze).advance()
     }
 }
 
@@ -100,7 +146,7 @@ private val ACTIVE_TRANSCRIPT = listOf("queued", "processing")
 private val ACTIVE_ANALYSIS = listOf("queued", "running")
 /** Stopped by the user or a failure; automation restarts these only after Retry preparation. */
 private val HELD_DOWNLOAD = listOf("paused", "failed")
-private val HELD_TRANSCRIPT = listOf("paused", "failed", "partial", "stale")
+private val HELD_TRANSCRIPT = listOf("paused", "failed", "stale")
 
 /**
  * Advances jobs in discovery order. Only actively running work (a queued or running download,
@@ -142,7 +188,9 @@ internal class AutomationProcessor(private val db: AppDatabase, private val conn
         fun usable(t: TranscriptEntity?) = t?.state == "ready" && t.fingerprint == ep.mediaFingerprint && t.source != "online"
         var transcript = library.transcript(ep.id)
         if (!usable(transcript)) {
-            val start = transcript == null || retry || (starting && transcript.state !in HELD_TRANSCRIPT)
+            // Publisher text often ends before audio with inserted ads. It cannot be analyzed, and nothing is
+            // left for the user to decide, so local transcription replaces it.
+            val start = transcript == null || retry || transcript.state == "partial" || (starting && transcript.state !in HELD_TRANSCRIPT)
             if (start) { stage("transcribing"); transcribe(ep.id); transcript = library.transcript(ep.id) }
             if (!usable(transcript)) {
                 if (transcript?.state in ACTIVE_TRANSCRIPT) { stage("transcribing"); return true }

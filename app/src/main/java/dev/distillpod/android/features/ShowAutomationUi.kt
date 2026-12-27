@@ -72,13 +72,14 @@ internal fun preparationRows(
             job.stage == "ready" -> "Ready"
             ep?.downloadState in listOf("failed", "paused") -> "Download ${ep?.downloadState}"
             job.stage == "downloading" -> "Download queued · waits for network settings"
-            transcript?.state in listOf("failed", "paused", "waiting_model", "partial", "stale") -> "Transcript ${transcript?.state?.replace('_', ' ')}"
+            transcript?.state == "partial" -> "Publisher transcript incomplete · transcribing on this device next"
+            transcript?.state in listOf("failed", "paused", "waiting_model", "stale") -> "Transcript ${transcript?.state?.replace('_', ' ')}"
             analysis?.state in listOf("failed", "paused", "waiting_auth", "waiting_quota") -> "Analysis ${analysis?.state?.replace('_', ' ')}"
             job.stage == "blocked" -> "Needs attention · later episodes continue"
             else -> job.stage.replace('_', ' ')
         }
         val retryable = ep?.downloadState in listOf("failed", "paused") ||
-            transcript?.state in listOf("failed", "paused", "partial", "stale") ||
+            transcript?.state in listOf("failed", "paused", "stale") ||
             analysis?.state in listOf("failed", "paused", "waiting_auth", "waiting_quota") || job.stage == "blocked"
         PreparationRow(job.episodeId, ep?.title ?: "Episode", status, retryable)
     }
@@ -94,6 +95,9 @@ internal fun preparationRows(
     return remember(id, jobs, episodes, transcripts, analyses) { preparationRows(id, jobs, episodes, transcripts, analyses) }
 }
 
+private const val AD_SKIP_DISCLOSURE =
+    "Skip newly detected ads in this show's downloads without review. For older analyses, only approved ranges are skipped. The audio stays intact. If detection makes a mistake, use Undo to hear the skipped part. You can turn skipping off for one episode in the player."
+
 private const val PREPARATION_DISCLOSURE =
     "Download new episodes, transcribe, and generate summaries, chapters and ad markers. Transcript text is sent to ChatGPT and uses your plan allowance. Applies to future episodes on this device."
 
@@ -101,6 +105,7 @@ private const val PREPARATION_DISCLOSURE =
     val shows by vm.automationShows.collectAsStateWithLifecycle()
     val prefs by vm.graph.preferences.collectAsStateWithLifecycle()
     val account by vm.graph.account.state.collectAsStateWithLifecycle()
+    val adShows by vm.adSkipShows.collectAsStateWithLifecycle()
     val show = shows.firstOrNull { it.podcastId == id }
     val rows = showPreparationRows(vm, id)
     var attention by rememberSaveable(id, onlyAttention) { mutableStateOf(onlyAttention) }
@@ -124,7 +129,19 @@ private const val PREPARATION_DISCLOSURE =
                 Switch(show != null, onCheckedChange = null)
             }
         }
-        if (!onlyAttention || !attention || show == null) item { Text(PREPARATION_DISCLOSURE, style = MaterialTheme.typography.bodySmall) }
+        if (!onlyAttention || !attention || show == null) {
+            item { Text(PREPARATION_DISCLOSURE, style = MaterialTheme.typography.bodySmall) }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(id in adShows, role = Role.Switch) { vm.skipShowAds(id, it) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Always skip detected ads", Modifier.weight(1f).padding(end = 8.dp))
+                    Switch(id in adShows, onCheckedChange = null)
+                }
+            }
+            item { Text(AD_SKIP_DISCLOSURE, style = MaterialTheme.typography.bodySmall) }
+        }
         if (show != null) {
             if (!onlyAttention || !attention) item {
                 Column {
@@ -158,13 +175,14 @@ private const val PREPARATION_DISCLOSURE =
     val analyses by vm.analyses.collectAsStateWithLifecycle()
     val choices by vm.adPreferences.collectAsStateWithLifecycle()
     val prefs by vm.graph.preferences.collectAsStateWithLifecycle()
+    val adShows by vm.adSkipShows.collectAsStateWithLifecycle()
     val analysis = analyses.firstOrNull { it.episodeId == ep.id }
     val transcript = transcripts.firstOrNull { it.episodeId == ep.id }
     if (!canSkipMarkedAds(ep, transcript, analysis) || ep.localFile?.let { java.io.File(it).isFile } != true) return
     val ads = runCatching { JSONArray(analysis!!.adsJson) }.getOrNull() ?: return
     if (ads.length() == 0) { Text("No ads marked", style = MaterialTheme.typography.bodySmall); return }
     val choice = choices.firstOrNull { it.episodeId == ep.id }
-    val enabled = if (choice != null) choice.enabled && choice.revision == adSelectionRevision(analysis!!) else prefs.skipAds
+    val enabled = adSkippingEnabled(analysis!!, choice, ep.podcastId in adShows, prefs.skipAds)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Skip marked ads", Modifier.weight(1f))
         Switch(enabled, { vm.skipEpisodeAds(ep.id, it) })

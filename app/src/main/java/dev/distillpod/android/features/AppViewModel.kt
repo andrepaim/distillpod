@@ -70,8 +70,11 @@ class AppViewModel(val graph: AppGraph, private val saved: SavedStateHandle) : V
     fun retryAutomation(id: String) = action("auto-retry:$id") { graph.automation.retry(id) }
     fun refreshHours(hours: Int) = action("settings") { graph.settings.refreshHours(hours); graph.jobs.configureRefresh() }
     fun skipEpisodeAds(id: String, enabled: Boolean) = action("ads:$id") {
-        setEpisodeAdSkipping(graph.db, id, enabled)
+        setEpisodeAdSkipping(graph.db, id, enabled, dao.episode(id)?.podcastId in graph.settings.adSkipShows.first())
     }
+    /** Shows whose detected ads are always skipped. */
+    val adSkipShows = graph.settings.adSkipShows.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    fun skipShowAds(id: String, enabled: Boolean) = action("show-ads:$id") { graph.settings.skipShowAds(id, enabled) }
 
     val player = graph.playback.state
     /**

@@ -56,6 +56,7 @@ class UnderstandingTest {
             assertEquals(parts, row.completedParts)
             val ads = JSONArray(row.adsJson)
             assertTrue(ads.length() > 0); assertFalse(ads.getJSONObject(0).getBoolean("approved"))
+            assertFalse(ads.getJSONObject(0).getBoolean("reviewed"))
             repo.approveAd("e", 0, true)
             assertTrue(JSONArray(db.library().analysis("e")!!.adsJson).getJSONObject(0).getBoolean("approved"))
         } finally { db.close() }

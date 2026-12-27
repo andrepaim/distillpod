@@ -41,7 +41,7 @@ data class EpisodeEntity(
 data class QueueEntryEntity(@PrimaryKey val episodeId: String, val sortOrder: Int)
 
 /** Episode columns that decide reviewed ad skipping for a downloaded file. */
-data class AdSourceRow(val id: String, val localFile: String?, val mediaFingerprint: String, val durationMs: Long)
+data class AdSourceRow(val id: String, val podcastId: String, val localFile: String?, val mediaFingerprint: String, val durationMs: Long)
 /** Episode columns shown by media browsers; lastPlayedAt is compared at minute resolution. */
 data class BrowseRow(val id: String, val title: String, val completed: Boolean, val localFile: String?, val downloadState: String, val lastPlayedAt: Long)
 
@@ -170,7 +170,7 @@ interface LibraryDao {
     @Query("SELECT * FROM episodes WHERE id=:id") suspend fun episode(id: String): EpisodeEntity?
     /** Narrow playback observers (#141): progress columns are excluded so their writes do not re-emit. */
     @Query("SELECT localFile FROM episodes WHERE id=:id") fun observeEpisodeLocalFile(id: String): Flow<String?>
-    @Query("SELECT id, localFile, mediaFingerprint, durationMs FROM episodes WHERE localFile IS NOT NULL AND id IN (SELECT episodeId FROM analyses WHERE state='succeeded') ORDER BY id")
+    @Query("SELECT id, podcastId, localFile, mediaFingerprint, durationMs FROM episodes WHERE localFile IS NOT NULL AND id IN (SELECT episodeId FROM analyses WHERE state='succeeded') ORDER BY id")
     fun observeAdSources(): Flow<List<AdSourceRow>>
     @Query("SELECT id, title, completed, localFile, downloadState, lastPlayedAt FROM episodes ORDER BY id") fun observeBrowseRows(): Flow<List<BrowseRow>>
     @Upsert suspend fun putEpisode(value: EpisodeEntity)

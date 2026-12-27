@@ -109,13 +109,22 @@ private fun objects(json: String): List<JSONObject> = runCatching { val a = JSON
             HorizontalDivider(); Text("Suggested ads", style = MaterialTheme.typography.titleMedium)
             Text("Review the original audio before approving a range. Skipping uses approved ranges in downloaded audio and preserves the original timeline. Seeking into a range or choosing Undo plays it normally.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val ads = objects(row.adsJson)
+            val adChoices by vm.adPreferences.collectAsStateWithLifecycle()
+            val adShows by vm.adSkipShows.collectAsStateWithLifecycle()
+            val adChoice = adChoices.firstOrNull { it.episodeId == ep.id }
+            val showSkips = ep.podcastId in adShows && transcript?.source != "online"
+            val localTranscripts by vm.localTranscripts.collectAsStateWithLifecycle()
+            val localTranscript = localTranscripts.firstOrNull { it.episodeId == ep.id }
+            if (showAdSkipNotice(ep, localTranscript, row, adChoice, showSkips)) {
+                Text("Playback skips the checked ranges in this download. Clear a range to hear it.", style = MaterialTheme.typography.bodySmall)
+            }
             if (ads.isEmpty()) Text("No explicit ad ranges were identified.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             ads.forEachIndexed { index, ad ->
                 Card { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("${timestamp(ad.getLong("startMs"))} – ${timestamp(ad.getLong("endMs"))}")
                     Text(ad.getString("reason"), style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { vm.play(ep.id, ad.getLong("startMs")); vm.open("player") }) { Text("Listen to range") }
-                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = ad.optBoolean("approved"), onCheckedChange = { vm.approveAd(ep.id, index, it) }, enabled = transcript?.source != "online"); Text("Approve this range for skipping") }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = adSelected(ad, row, adChoice, showSkips), onCheckedChange = { vm.approveAd(ep.id, index, it) }, enabled = transcript?.source != "online"); Text("Approve this range for skipping") }
                 } }
             }
             PlayerAdControls(vm, ep, showReview = false)

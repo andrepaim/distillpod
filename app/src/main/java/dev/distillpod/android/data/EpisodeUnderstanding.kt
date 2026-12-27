@@ -118,7 +118,7 @@ class EpisodeUnderstanding(private val db: AppDatabase, private val ai: AiGatewa
                 .sortedBy { it.getLong("startMs") }.distinctBy { it.getLong("startMs") }
             val rawAds = results.flatMap { json -> val a = json.getJSONArray("ads"); (0 until a.length()).map { a.getJSONObject(it) } }
             val ads = normalizeRanges(rawAds.map { TimeRange(it.getLong("startMs"), it.getLong("endMs")) }, transcript.durationMs).map { range ->
-                JSONObject().put("startMs", range.startMs).put("endMs", range.endMs).put("approved", false)
+                JSONObject().put("startMs", range.startMs).put("endMs", range.endMs).put("approved", false).put("reviewed", false)
                     .put("reason", rawAds.filter { it.getLong("startMs") < range.endMs && it.getLong("endMs") > range.startMs }.joinToString("; ") { it.getString("reason") }.take(800))
             }
             source(id, row.revision)
@@ -141,7 +141,7 @@ class EpisodeUnderstanding(private val db: AppDatabase, private val ai: AiGatewa
         require(source(id, row.revision).source != "online") { "Prepare a publisher or local transcript before enabling ad skipping" }
         val ads = JSONArray(row.adsJson)
         require(index in 0 until ads.length())
-        ads.getJSONObject(index).put("approved", approved)
+        ads.getJSONObject(index).put("approved", approved).put("reviewed", true)
         dao.putAnalysis(row.copy(adsJson = ads.toString()))
     }
     suspend fun ask(id: String, question: String): String {

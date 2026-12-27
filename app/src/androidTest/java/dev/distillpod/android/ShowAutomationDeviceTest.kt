@@ -90,6 +90,10 @@ People contribute to their community.
             compose.onNodeWithText("Enable preparation").performClick()
             await { graph.db.automation().show(id)?.initialized == true }
             assertTrue(graph.db.automation().jobs().none { it.podcastId == id })
+            compose.onNode(isToggleable() and hasText("Always skip detected ads")).performScrollTo().assertIsOff().performClick()
+            await { id in graph.settings.adSkipShows.first() }
+            compose.onNode(isToggleable() and hasText("Always skip detected ads")).assertIsOn().performClick()
+            await { id !in graph.settings.adSkipShows.first() }
             fresh.set(true)
             graph.podcasts.refresh(id)
             episodeId = dao.episodesForPodcast(id).single { it.guid == "new" }.id

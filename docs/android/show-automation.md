@@ -14,7 +14,10 @@ prevents background execution until reopening the app.
 Device-local Room records retain show intent and episode stages. WorkManager downloads
 verified audio, existing resumable transcription prepares local/publisher text, and
 existing analysis generates summaries, chapters, and suggested ads. Online cached text
-is not used for automatic analysis. A coordinator advances completed stages. It runs
+is not used for automatic analysis. Publisher text that ends before the audio, common
+when a show inserts ads, cannot be analyzed; automation replaces it with a local
+transcript, keeping the publisher text readable meanwhile, and then continues to the
+summary, chapters and ad markers. A coordinator advances completed stages. It runs
 when the state it acts on changes: a job's stage, the show's automation and follow
 state, an episode's download state, local file and audio fingerprint, the transcript
 and analysis state and revision, and ChatGPT sign-in. Playback position, download
@@ -24,7 +27,7 @@ queued and running within a stage (#140). Startup also reconciles stages.
 Running work is serialized: a job with a queued or running download, transcript or
 analysis holds later jobs back. A job that cannot continue without the user, such as
 a paused or failed download (including Android's refusal of a background download,
-#138), a paused, failed, partial or stale transcript, a missing model, or a failed,
+#138), a paused, failed or stale transcript, a missing model, or a failed,
 paused or quota-limited analysis, is marked blocked and later episodes continue.
 When its blocker clears (Resume, a downloaded model, a new transcript, sign-in or
 Retry preparation), the coordinator runs again and the job resumes its stage.
@@ -42,14 +45,25 @@ the coordinator retries its own transient scheduling failures at most three time
 
 The player shows **Skip marked ads** only with a complete current local/publisher
 transcript, successful matching analysis, and an available local audio file. No ad
-ranges produces **No ads marked**. First enabling selects suggested ranges for this
-episode. Review marked ads allows removing incorrect ranges, and later off/on toggles
+ranges produces **No ads marked**. First enabling selects unreviewed suggestions for this
+episode and preserves exclusions. Review marked ads allows removing incorrect ranges, and later off/on toggles
 preserve those exclusions. The choice is stored against the analysis revision, so
 new analysis requires opting in again. Existing global approved-ad settings remain
 the fallback for episodes without an individual choice. Undo and intentional seeks
 continue using the existing original-audio timeline behavior.
 
-Automation settings, jobs, and episode skip preferences are local to this installation
+**Always skip detected ads**, on the same Show preparation page, skips unreviewed
+suggestions and approved ranges in the show's downloads. It is off by default
+and works independently of automatic preparation. Older analyses stored unchecked
+suggestions and explicit exclusions identically. Only approved ranges from those
+analyses are skipped, even after toggling episode skipping. You can select more
+ranges on the insights page.
+Skipping happens during playback: the audio file and its timeline are unchanged.
+Clearing a range on the insights page excludes it, an episode's own **Skip marked ads**
+choice wins over the show's, and turning the setting off returns undecided episodes to
+the global default. New analysis of an opted-out episode stays opted out.
+
+Automation settings, jobs, and show and episode skip preferences are local to this installation
 and excluded from portable backups and cloud subscription sync. Database migration
 9→10 adds separate tables without changing existing records or backup formats.
 
