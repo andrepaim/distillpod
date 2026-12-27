@@ -112,8 +112,12 @@ private fun objects(json: String): List<JSONObject> = runCatching { val a = JSON
             val adChoices by vm.adPreferences.collectAsStateWithLifecycle()
             val adShows by vm.adSkipShows.collectAsStateWithLifecycle()
             val adChoice = adChoices.firstOrNull { it.episodeId == ep.id }
-            val showSkips = ep.podcastId in adShows
-            if (showSkips && ads.isNotEmpty()) Text("This show always skips detected ads. Clear a range to hear it.", style = MaterialTheme.typography.bodySmall)
+            val showSkips = ep.podcastId in adShows && transcript?.source != "online"
+            val localTranscripts by vm.localTranscripts.collectAsStateWithLifecycle()
+            val localTranscript = localTranscripts.firstOrNull { it.episodeId == ep.id }
+            if (showAdSkipNotice(ep, localTranscript, row, adChoice, showSkips)) {
+                Text("Playback skips the checked ranges in this download. Clear a range to hear it.", style = MaterialTheme.typography.bodySmall)
+            }
             if (ads.isEmpty()) Text("No explicit ad ranges were identified.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             ads.forEachIndexed { index, ad ->
                 Card { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

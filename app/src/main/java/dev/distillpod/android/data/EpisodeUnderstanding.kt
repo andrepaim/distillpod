@@ -118,7 +118,7 @@ class EpisodeUnderstanding(private val db: AppDatabase, private val ai: AiGatewa
                 .sortedBy { it.getLong("startMs") }.distinctBy { it.getLong("startMs") }
             val rawAds = results.flatMap { json -> val a = json.getJSONArray("ads"); (0 until a.length()).map { a.getJSONObject(it) } }
             val ads = normalizeRanges(rawAds.map { TimeRange(it.getLong("startMs"), it.getLong("endMs")) }, transcript.durationMs).map { range ->
-                JSONObject().put("startMs", range.startMs).put("endMs", range.endMs).put("approved", false)
+                JSONObject().put("startMs", range.startMs).put("endMs", range.endMs).put("approved", false).put("reviewed", false)
                     .put("reason", rawAds.filter { it.getLong("startMs") < range.endMs && it.getLong("endMs") > range.startMs }.joinToString("; ") { it.getString("reason") }.take(800))
             }
             source(id, row.revision)

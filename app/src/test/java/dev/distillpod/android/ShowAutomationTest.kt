@@ -126,11 +126,11 @@ class ShowAutomationTest {
     @Test fun `episode ad opt-in preserves review exclusions and cannot enable stale ranges`() = fixture { db, _, _ ->
         db.library().putEpisode(EpisodeEntity("e", "p", "g", "Episode", "https://example.test/a", localFile = "/audio", mediaFingerprint = "f"))
         db.library().putTranscript(TranscriptEntity("e", "r", "f", "tiny", "en", state = "ready"))
-        db.library().putAnalysis(AnalysisEntity("e", "r", state = "succeeded", adsJson = """[{"startMs":1000,"endMs":5000,"approved":false}]"""))
+        db.library().putAnalysis(AnalysisEntity("e", "r", state = "succeeded", adsJson = """[{"startMs":1000,"endMs":5000,"approved":false,"reviewed":false}]"""))
         setEpisodeAdSkipping(db, "e", true)
         assertTrue(db.automation().ad("e")!!.enabled)
         assertTrue(org.json.JSONArray(db.library().analysis("e")!!.adsJson).getJSONObject(0).getBoolean("approved"))
-        db.library().putAnalysis(db.library().analysis("e")!!.copy(adsJson = """[{"startMs":1000,"endMs":5000,"approved":false}]"""))
+        db.library().putAnalysis(db.library().analysis("e")!!.copy(adsJson = """[{"startMs":1000,"endMs":5000,"approved":false,"reviewed":true}]"""))
         setEpisodeAdSkipping(db, "e", false); setEpisodeAdSkipping(db, "e", true)
         assertFalse(org.json.JSONArray(db.library().analysis("e")!!.adsJson).getJSONObject(0).getBoolean("approved"))
         assertNull(db.automation().ad("another-episode"))
@@ -197,9 +197,49 @@ class ShowAutomationTest {
     private val adSource = AdSourceRow("e", "p", "/audio", "f", 60_000)
     private val adTranscript = TranscriptEntity("e", "r", "f", "tiny", "en", state = "ready")
     private val adAnalysis = AnalysisEntity("e", "r", state = "succeeded", attempt = "1", adsJson =
-        """[{"startMs":1000,"endMs":5000,"approved":false},{"startMs":20000,"endMs":30000,"approved":false}]""")
+        """[{"startMs":1000,"endMs":5000,"approved":false,"reviewed":false},{"startMs":20000,"endMs":30000,"approved":false,"reviewed":false}]""")
     private fun ranges(analysis: AnalysisEntity = adAnalysis, choice: EpisodeAdPreferenceEntity? = null, show: Boolean = false, global: Boolean = false,
         transcript: TranscriptEntity? = adTranscript) = adRangesToSkip(adSource, transcript, analysis, choice, show, global)?.map { it.startMs }
+
+    private val legacyAnalysis = adAnalysis.copy(adsJson =
+        """[{"startMs":1000,"endMs":5000,"approved":false},{"startMs":20000,"endMs":30000,"approved":true}]""")
+
+    @Test fun `show skipping keeps legacy approvals and leaves unchecked ranges alone`() {
+        assertEquals(listOf(20000L), ranges(legacyAnalysis, show = true))
+        assertEquals(listOf(20000L), ranges(legacyAnalysis, global = true))
+        val unchecked = legacyAnalysis.copy(adsJson = """[{"startMs":1000,"endMs":5000,"approved":false}]""")
+        assertEquals(emptyList<Long>(), ranges(unchecked, show = true))
+    }
+
+    @Test fun `episode toggles do not turn legacy exclusions into approvals`() = fixture { db, _, _ ->
+        db.library().putEpisode(EpisodeEntity("e", "p", "g", "Episode", "https://example.test/a", localFile = "/audio", mediaFingerprint = "f"))
+        db.library().putTranscript(adTranscript)
+        db.library().putAnalysis(legacyAnalysis)
+        setEpisodeAdSkipping(db, "e", false, showSkips = true)
+        setEpisodeAdSkipping(db, "e", true, showSkips = true)
+        assertEquals(listOf(20000L), ranges(db.library().analysis("e")!!, db.automation().ad("e"), show = true))
+    }
+
+    @Test fun `insights only describes active show skipping for playable ranges`() {
+        val file = java.io.File.createTempFile("episode", ".mp3")
+        try {
+            val ep = EpisodeEntity("e", "p", "g", "Episode", "https://example.test/a", localFile = file.path,
+                mediaFingerprint = "f", durationMs = 60_000)
+            fun notice(transcript: TranscriptEntity? = adTranscript, choice: EpisodeAdPreferenceEntity? = null,
+                analysis: AnalysisEntity = adAnalysis, show: Boolean = true) =
+                showAdSkipNotice(ep, transcript, analysis, choice, show)
+            assertTrue(notice())
+            assertFalse(notice(show = false))
+            assertFalse(notice(choice = EpisodeAdPreferenceEntity("e", adSelectionRevision(adAnalysis), false)))
+            assertFalse(notice(adTranscript.copy(source = "online")))
+            assertFalse(notice(adTranscript.copy(revision = "other")))
+            assertFalse(notice(null))
+            assertFalse(notice(analysis = adAnalysis.copy(adsJson = "[]")))
+            assertFalse(notice(analysis = adAnalysis.copy(adsJson = """[{"startMs":1000,"endMs":5000,"approved":false,"reviewed":true}]""")))
+            file.delete()
+            assertFalse(notice())
+        } finally { file.delete() }
+    }
 
     @Test fun `a show that always skips ads skips unreviewed ranges and turning it off restores them`() {
         assertNull(ranges())

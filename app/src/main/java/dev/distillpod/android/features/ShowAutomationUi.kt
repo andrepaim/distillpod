@@ -96,7 +96,7 @@ internal fun preparationRows(
 }
 
 private const val AD_SKIP_DISCLOSURE =
-    "Skip every ad range found in this show's downloaded episodes without asking you to review it. The audio file is not changed, detection can make mistakes, and Undo plays a skipped part. You can turn skipping off for one episode in the player."
+    "Skip newly detected ads in this show's downloads without review. For older analyses, only approved ranges are skipped. The audio stays intact. If detection makes a mistake, use Undo to hear the skipped part. You can turn skipping off for one episode in the player."
 
 private const val PREPARATION_DISCLOSURE =
     "Download new episodes, transcribe, and generate summaries, chapters and ad markers. Transcript text is sent to ChatGPT and uses your plan allowance. Applies to future episodes on this device."

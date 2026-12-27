@@ -50,9 +50,13 @@ internal fun adSkippingEnabled(analysis: AnalysisEntity, choice: EpisodeAdPrefer
     else -> showSkips || choice.revision == adSelectionRevision(analysis)
 }
 
+// Legacy analyses did not distinguish unchecked suggestions from explicit exclusions.
+// Only newly generated ranges marked reviewed=false can be selected automatically.
+private fun org.json.JSONObject.isUnreviewed() = !optBoolean("reviewed", true)
+
 /** A show that always skips ads includes ranges nobody reviewed, until the episode has its own choice for this analysis. */
 internal fun adSelected(ad: org.json.JSONObject, analysis: AnalysisEntity, choice: EpisodeAdPreferenceEntity?, showSkips: Boolean) =
-    ad.optBoolean("approved") || showSkips && !ad.optBoolean("reviewed") && choice?.revision != adSelectionRevision(analysis)
+    ad.optBoolean("approved") || showSkips && ad.isUnreviewed() && choice?.revision != adSelectionRevision(analysis)
 
 /** The ranges playback skips in the downloaded file, or null when skipping is off or the analysis is not of this audio. */
 internal fun adRangesToSkip(ep: AdSourceRow, transcript: TranscriptEntity?, analysis: AnalysisEntity, choice: EpisodeAdPreferenceEntity?,
@@ -70,6 +74,15 @@ internal fun adRangesToSkip(ep: AdSourceRow, transcript: TranscriptEntity?, anal
     return normalizeRanges(ranges, ep.durationMs)
 }
 
+/** Insights must use the same local transcript and playable ranges as playback. */
+internal fun showAdSkipNotice(ep: EpisodeEntity, localTranscript: TranscriptEntity?, analysis: AnalysisEntity,
+    choice: EpisodeAdPreferenceEntity?, showSkips: Boolean): Boolean {
+    if (!showSkips || ep.localFile == null) return false
+    val source = AdSourceRow(ep.id, ep.podcastId, ep.localFile, ep.mediaFingerprint, ep.durationMs)
+    val ranges = adRangesToSkip(source, localTranscript, analysis, choice, showSkips, globalSkips = false)
+    return !ranges.isNullOrEmpty() && File(ep.localFile).isFile
+}
+
 /** [showSkips]: the show always skips ads, so its unreviewed ranges are already selected when this choice is made. */
 internal suspend fun setEpisodeAdSkipping(db: AppDatabase, id: String, enabled: Boolean, showSkips: Boolean = false) = db.withTransaction {
     val ep = db.library().episode(id) ?: return@withTransaction
@@ -80,7 +93,7 @@ internal suspend fun setEpisodeAdSkipping(db: AppDatabase, id: String, enabled: 
     // The first opt-in selects suggested ranges. Preserve review exclusions made before or after it.
     if ((enabled || showSkips) && db.automation().ad(id)?.revision != adSelectionRevision(current)) {
         val ads = org.json.JSONArray(current.adsJson)
-        repeat(ads.length()) { i -> ads.getJSONObject(i).let { if (!it.optBoolean("reviewed")) it.put("approved", true) } }
+        repeat(ads.length()) { i -> ads.getJSONObject(i).let { if (it.isUnreviewed()) it.put("approved", true) } }
         db.library().putAnalysis(current.copy(adsJson = ads.toString()))
     }
     db.automation().putAd(EpisodeAdPreferenceEntity(id, adSelectionRevision(current), enabled))

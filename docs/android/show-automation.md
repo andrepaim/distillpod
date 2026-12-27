@@ -45,16 +45,19 @@ the coordinator retries its own transient scheduling failures at most three time
 
 The player shows **Skip marked ads** only with a complete current local/publisher
 transcript, successful matching analysis, and an available local audio file. No ad
-ranges produces **No ads marked**. First enabling selects suggested ranges for this
-episode, except those a review already excluded. Review marked ads allows removing incorrect ranges, and later off/on toggles
+ranges produces **No ads marked**. First enabling selects unreviewed suggestions for this
+episode and preserves exclusions. Review marked ads allows removing incorrect ranges, and later off/on toggles
 preserve those exclusions. The choice is stored against the analysis revision, so
 new analysis requires opting in again. Existing global approved-ad settings remain
 the fallback for episodes without an individual choice. Undo and intentional seeks
 continue using the existing original-audio timeline behavior.
 
-**Always skip detected ads**, on the same Show preparation page, skips every detected
-range in the show's downloaded episodes without a review. It is off by default, does
-not depend on automatic preparation, and also applies to episodes analyzed earlier.
+**Always skip detected ads**, on the same Show preparation page, skips unreviewed
+suggestions and approved ranges in the show's downloads. It is off by default
+and works independently of automatic preparation. Older analyses stored unchecked
+suggestions and explicit exclusions identically. Only approved ranges from those
+analyses are skipped, even after toggling episode skipping. You can select more
+ranges on the insights page.
 Skipping happens during playback: the audio file and its timeline are unchanged.
 Clearing a range on the insights page excludes it, an episode's own **Skip marked ads**
 choice wins over the show's, and turning the setting off returns undecided episodes to
