@@ -171,6 +171,7 @@ Root folder for all paths: ``. Source code is under `app/src/main/java/dev/disti
 | Search format | `rememberSaveable` (in the screen) | All | |
 | Per-show automation | Room `show_automation` / `episode_automation` tables | off | |
 | Skip marked ads | `skipAds` | false | Overlap with AI area |
+| Always skip detected ads (per show) | `adSkipShows` | empty | Show page › gear; podcast ids, only on this device |
 
 ### 3. Background work in this area
 

@@ -141,7 +141,7 @@ class EpisodeUnderstanding(private val db: AppDatabase, private val ai: AiGatewa
         require(source(id, row.revision).source != "online") { "Prepare a publisher or local transcript before enabling ad skipping" }
         val ads = JSONArray(row.adsJson)
         require(index in 0 until ads.length())
-        ads.getJSONObject(index).put("approved", approved)
+        ads.getJSONObject(index).put("approved", approved).put("reviewed", true)
         dao.putAnalysis(row.copy(adsJson = ads.toString()))
     }
     suspend fun ask(id: String, question: String): String {

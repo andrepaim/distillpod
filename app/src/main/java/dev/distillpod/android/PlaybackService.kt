@@ -25,10 +25,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import org.json.JSONArray
 import dev.distillpod.core.ReviewedAdSkipping
 import dev.distillpod.core.TimeRange
-import dev.distillpod.core.normalizeRanges
 import dev.distillpod.android.playback.SkippedMoment
 
 /** Owns audio, progress and the queue even when there is no Activity. */
@@ -483,20 +481,14 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         scope.launch {
-            combine(dao.observeAdSourceRows(), dao.observeAnalyses(), dao.observeTranscripts(), graph.preferences, graph.db.automation().observeAds()) { episodes, analyses, transcripts, prefs, choices ->
+            val defaults = combine(graph.preferences.map { it.skipAds }, graph.settings.adSkipShows, ::Pair).distinctUntilChanged()
+            combine(dao.observeAdSourceRows(), dao.observeAnalyses(), dao.observeTranscripts(), defaults, graph.db.automation().observeAds()) { episodes, analyses, transcripts, (globalSkips, shows), choices ->
                 episodes.mapNotNull { ep ->
                     val analysis = analyses.firstOrNull { it.episodeId == ep.id && it.state == "succeeded" } ?: return@mapNotNull null
-                    val choice = choices.firstOrNull { it.episodeId == ep.id }
-                    if (choice != null) { if (!choice.enabled || choice.revision != adSelectionRevision(analysis)) return@mapNotNull null }
-                    else if (!prefs.skipAds) return@mapNotNull null
-                    if (transcripts.none { it.episodeId == ep.id && it.revision == analysis.revision && it.fingerprint == ep.mediaFingerprint && it.state == "ready" && it.source != "online" }) return@mapNotNull null
+                    val ranges = adRangesToSkip(ep, transcripts.firstOrNull { it.episodeId == ep.id }, analysis,
+                        choices.firstOrNull { it.episodeId == ep.id }, ep.podcastId in shows, globalSkips) ?: return@mapNotNull null
                     val file = ep.localFile?.takeIf { File(it).isFile } ?: return@mapNotNull null
-                    val ranges = runCatching { val ads = JSONArray(analysis.adsJson)
-                        (0 until ads.length()).mapNotNull { i -> val ad = ads.getJSONObject(i)
-                            if (ad.optBoolean("approved") && ad.getLong("startMs") >= 0 && ad.getLong("endMs") <= ep.durationMs && ad.getLong("endMs") > ad.getLong("startMs")) TimeRange(ad.getLong("startMs"), ad.getLong("endMs")) else null
-                        }
-                    }.getOrDefault(emptyList())
-                    ep.id to AdConfig(file, normalizeRanges(ranges, ep.durationMs))
+                    ep.id to AdConfig(file, ranges)
                 }.toMap()
             }.flowOn(Dispatchers.IO).collect { adConfigs = it }
         }

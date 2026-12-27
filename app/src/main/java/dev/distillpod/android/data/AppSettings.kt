@@ -90,6 +90,16 @@ class AppSettings(context: Context, private val store: androidx.datastore.core.D
             p[key] = if (pinned) existing + feed else existing - feed
         }
     }
+    /** Podcast ids whose detected ads are always skipped. Device-local, like show speeds: not part of backup or sync. */
+    val adSkipShows = store.data.map { it[stringSetPreferencesKey("adSkipShows")].orEmpty().toSet() }
+    suspend fun skipShowAds(podcastId: String, enabled: Boolean) {
+        require(podcastId.isNotBlank())
+        store.edit { p ->
+            val key = stringSetPreferencesKey("adSkipShows")
+            val existing = p[key].orEmpty()
+            p[key] = if (enabled) existing + podcastId else existing - podcastId
+        }
+    }
     private val localFlow = store.data.map { p -> Preferences(
         p[stringPreferencesKey("model")] ?: "tiny", p[stringPreferencesKey("language")] ?: "auto",
         p[booleanPreferencesKey("wifi")] ?: true, p[booleanPreferencesKey("charging")] ?: false,

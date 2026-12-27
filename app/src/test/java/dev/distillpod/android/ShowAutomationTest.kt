@@ -162,6 +162,84 @@ class ShowAutomationTest {
         assertEquals(1, downloads)
     }
 
+    @Test fun `a publisher transcript that ends early continues with local text to a finished analysis`() = fixture { db, _, _ ->
+        val file = java.io.File.createTempFile("episode", ".mp3")
+        try {
+            db.automation().putShow(ShowAutomationEntity("p", 0, true))
+            db.library().putEpisode(EpisodeEntity("e", "p", "g", "Episode", "https://example.test/a", localFile = file.path, downloadState = "downloaded", mediaFingerprint = "f"))
+            // Inserted ads make the audio longer than the publisher's text; an earlier version left this job blocked.
+            db.library().putTranscript(TranscriptEntity("e", "publisher", "f", "publisher", "en", source = "publisher", state = "partial"))
+            db.automation().insertJob(EpisodeAutomationEntity("e", "p", "blocked"))
+            val actions = mutableListOf<String>()
+            val processor = AutomationProcessor(db, { true }, { error("Unexpected download") }, { id ->
+                actions += "transcribe"
+                db.library().putTranscript(TranscriptEntity(id, "local", "f", "tiny", "en", state = "queued"))
+            }, { id ->
+                actions += "analyze"
+                db.library().putAnalysis(AnalysisEntity(id, "local", state = "succeeded"))
+            })
+            processor.advance(); processor.advance()
+            assertEquals(listOf("transcribe"), actions)
+            assertEquals("transcribing", db.stage("e"))
+            // A failed local transcription still waits for the user.
+            val local = db.library().transcript("e")!!
+            db.library().putTranscript(local.copy(state = "failed"))
+            processor.advance()
+            assertEquals(listOf("transcribe"), actions)
+            assertEquals("blocked", db.stage("e"))
+            db.library().putTranscript(local.copy(state = "ready"))
+            processor.advance()
+            assertEquals(listOf("transcribe", "analyze"), actions)
+            assertEquals("ready", db.stage("e"))
+        } finally { file.delete() }
+    }
+
+    private val adSource = AdSourceRow("e", "p", "/audio", "f", 60_000)
+    private val adTranscript = TranscriptEntity("e", "r", "f", "tiny", "en", state = "ready")
+    private val adAnalysis = AnalysisEntity("e", "r", state = "succeeded", attempt = "1", adsJson =
+        """[{"startMs":1000,"endMs":5000,"approved":false},{"startMs":20000,"endMs":30000,"approved":false}]""")
+    private fun ranges(analysis: AnalysisEntity = adAnalysis, choice: EpisodeAdPreferenceEntity? = null, show: Boolean = false, global: Boolean = false,
+        transcript: TranscriptEntity? = adTranscript) = adRangesToSkip(adSource, transcript, analysis, choice, show, global)?.map { it.startMs }
+
+    @Test fun `a show that always skips ads skips unreviewed ranges and turning it off restores them`() {
+        assertNull(ranges())
+        assertEquals(emptyList<Long>(), ranges(global = true))
+        assertEquals(listOf(1000L, 20000L), ranges(show = true))
+        // Text or an analysis of other audio never supplies ranges.
+        assertNull(ranges(show = true, transcript = adTranscript.copy(revision = "new")))
+        assertNull(ranges(show = true, transcript = adTranscript.copy(source = "online")))
+        assertNull(ranges(show = true, transcript = adTranscript.copy(state = "partial")))
+        assertNull(ranges(show = true, transcript = null))
+    }
+
+    @Test fun `an episode choice wins over the show and an outdated opt-in falls back to it`() {
+        val current = adSelectionRevision(adAnalysis)
+        assertNull(ranges(choice = EpisodeAdPreferenceEntity("e", current, false), show = true))
+        assertNull(ranges(choice = EpisodeAdPreferenceEntity("e", "r:0", false), show = true))
+        assertEquals(emptyList<Long>(), ranges(choice = EpisodeAdPreferenceEntity("e", current, true), show = true))
+        assertNull(ranges(choice = EpisodeAdPreferenceEntity("e", "r:0", true), global = true))
+        assertEquals(listOf(1000L, 20000L), ranges(choice = EpisodeAdPreferenceEntity("e", "r:0", true), show = true))
+    }
+
+    @Test fun `reviewed exclusions survive the show setting and the episode switch`() = fixture { db, _, _ ->
+        db.library().putEpisode(EpisodeEntity("e", "p", "g", "Episode", "https://example.test/a", localFile = "/audio", mediaFingerprint = "f", durationMs = 60_000))
+        db.library().putTranscript(adTranscript)
+        db.library().putAnalysis(adAnalysis)
+        val understanding = EpisodeUnderstanding(db, object : dev.distillpod.android.ai.AiGateway {
+            override suspend fun complete(instructions: String, input: String, onDelta: (String) -> Unit) = error("Unexpected request")
+        }, {}, {})
+        suspend fun skipped() = ranges(db.library().analysis("e")!!, db.automation().ad("e"), show = true)
+        understanding.approveAd("e", 0, false)
+        assertEquals(listOf(20000L), skipped())
+        setEpisodeAdSkipping(db, "e", false, showSkips = true)
+        assertNull(skipped())
+        // Turning the episode off and on again keeps what the show skipped and what the review excluded.
+        setEpisodeAdSkipping(db, "e", true, showSkips = true)
+        assertEquals(listOf(20000L), skipped())
+        understanding.approveAd("e", 0, true)
+        assertEquals(listOf(1000L, 20000L), skipped())
+    }
+
     private suspend fun AppDatabase.stage(id: String) = automation().jobs().single { it.episodeId == id }.stage
 
     @Test fun `a blocked job does not stop later episodes while running work stays serialized`() = fixture { db, _, _ ->
